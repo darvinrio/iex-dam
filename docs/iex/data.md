@@ -27,4 +27,4 @@ curl --url 'https://www.iexindia.com/market-data/real-time-market/market-snapsho
 ```
 
 ### sample output
-[sample](docs/curl_sample.txt)
+[sample](docs/iex/curl_sample.txt)
