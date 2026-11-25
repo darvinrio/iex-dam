@@ -1,0 +1,17 @@
+# Mac OS
+.DS_Store
+
+# Parquets
+*.parquet
+
+# Scratch
+scratch/
+
+# Secrets
+.env
+
+# DuckDB
+*.duckdb
+
+# Python Cache
+**__pycache__*
