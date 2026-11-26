@@ -28,7 +28,6 @@ Convention on where to store what data and its processing
 
 
 ### Long Horizon Task
-
 - Decide whether the task can be one off or a long horizon task, unless explicitly stated otherwise
 - Store the plan within a detailed spec that goes into `spec/`
 - Name spec as `xxx-what-we-doing.md`
