@@ -133,7 +133,9 @@ def append_manifest(entry: dict, content: bytes, path: Path) -> None:
 
 
 def fetch(entry: dict, path: Path) -> bytes:
-    response = httpx.get(CDN_URL + entry["FilePath"], timeout=60.0, follow_redirects=True)
+    response = httpx.get(
+        CDN_URL + entry["FilePath"], timeout=60.0, follow_redirects=True
+    )
     response.raise_for_status()
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -191,8 +193,8 @@ def pull(from_date: date, to_date: date, refresh: bool = False) -> list[Path]:
 
 
 def main() -> None:
-    from_date = date(2026, 8, 29)
-    to_date = date(2026, 11, 26)
+    from_date = date(2026, 8, 1)
+    to_date = date(2026, 10, 31)
     refresh = False
 
     paths = pull(from_date, to_date, refresh=refresh)
