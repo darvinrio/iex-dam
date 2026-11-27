@@ -1,17 +1,17 @@
 # Mac OS
 .DS_Store
 
-# Parquets
+# Data
 *.parquet
+*.rsc
+*.csv
+*.duckdb
 
 # Scratch
 scratch/
 
 # Secrets
 .env
-
-# DuckDB
-*.duckdb
 
 # Python Cache
 **__pycache__*
