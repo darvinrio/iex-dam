@@ -3,9 +3,12 @@
 
 # Data
 *.parquet
-*.rsc
 *.csv
 *.duckdb
+
+# Raw Data
+*.rsc
+*.html
 
 # Scratch
 scratch/
