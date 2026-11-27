@@ -9,6 +9,7 @@
 # Raw Data
 *.rsc
 *.html
+*.xls
 
 # Scratch
 scratch/
