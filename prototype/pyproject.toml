@@ -7,5 +7,6 @@ requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.29.0",
     "loguru>=0.8.0",
+    "msgspec>=0.22.0",
     "polars>=2.2.0",
 ]
