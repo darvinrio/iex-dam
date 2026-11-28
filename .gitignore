@@ -19,3 +19,7 @@ scratch/
 
 # Python Cache
 **__pycache__*
+.venv/
+
+# Local data lake (bronze manifest included)
+/data/

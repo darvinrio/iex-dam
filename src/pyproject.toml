@@ -1,0 +1,14 @@
+[project]
+name = "ingest"
+version = "0.1.0"
+description = "Bronze-layer ingestion for the IEX day-ahead market"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28",
+    "loguru>=0.7",
+]
+
+# This is a scripts project, not an installable package: `uv run --directory src
+# python -m ingest.iex` puts `src/` on sys.path, so nothing gets installed.
+[tool.uv]
+package = false
