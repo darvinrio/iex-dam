@@ -1,6 +1,6 @@
 # IEX Daily Ingest
 
-**Spec revision: 2** — see [Spec revisions](#spec-revisions).
+**Spec revision: 3** — see [Spec revisions](#spec-revisions).
 
 ## Spec revisions
 
@@ -8,6 +8,7 @@
 |---|---|---|
 | 1 | 2026-11-28 | Initial spec: per-day ingest, bronze layout, repair, CLI. |
 | 2 | 2026-11-28 | **Revision rule ignores the RSC render clock.** Live probes during Task 1 showed every response embeds a fresh `"now":"$D<iso8601>Z"` render timestamp, so two fetches of the same unchanged day differ byte-for-byte. Hashing raw bytes therefore recorded every re-fetch as `superseded` — a duplicate archive copy and a `revision` bump with no change in market data — and made Task 1's "unchanged" criterion unreachable. `sha256` in the manifest and `<sha8>` in archive names are now taken over the payload with that one field blanked; bronze still stores the bytes exactly as received. Amends "Task 1" step 5 and "Decisions taken". |
+| 3 | 2026-11-28 | **Module split and `msgspec`.** `ingest.py` is now wiring only; transport (`fetch.py`), payload decoding/validation/hashing (`payload.py`), bronze writes and the manifest (`store.py`) and the shared types (`models.py`) are separate modules. Runner types (`ManifestRow`, `DayResult`) are `msgspec.Struct`s, and the manifest line is encoded with `msgspec.json`. Amends "Target layout" and "Task 1 — Ships". |
 
 ## Overall task
 
@@ -62,7 +63,11 @@ src/config.py                   # loads root config.toml; DATA_DIR, BRONZE_DIR, 
 src/ingest/__init__.py
 src/ingest/iex/__init__.py
 src/ingest/iex/constants.py     # feed definition (endpoint, headers, interval, dp, formats, defaults)
-src/ingest/iex/ingest.py        # fetch + validate + write one day, manifest, archive
+src/ingest/iex/models.py        # msgspec structs (ManifestRow, DayResult) + IngestError
+src/ingest/iex/fetch.py         # URL construction + retrying GET
+src/ingest/iex/payload.py       # RSC decoding, 96-record validation, content hash
+src/ingest/iex/store.py         # bronze layout, atomic write, archive, manifest
+src/ingest/iex/ingest.py        # one day: fetch -> validate -> store
 src/ingest/iex/repair.py        # expected vs existing dates, repair loop
 src/ingest/iex/cli.py           # argparse, defaults, summary, exit codes
 src/ingest/iex/__main__.py      # `python -m ingest.iex`
@@ -136,8 +141,8 @@ timeout_seconds = 30
 ## Task 1 — Ingestion (one day, end to end)
 
 Ships: `config.toml`, `src/pyproject.toml`, `src/config.py`,
-`src/ingest/iex/{constants,ingest}.py`, and a temporary `just fetch DATE` target used only for
-manual verification (removed in Task 3).
+`src/ingest/iex/{constants,models,fetch,payload,store,ingest}.py`, and a temporary `just fetch DATE`
+target used only for manual verification (removed in Task 3).
 
 Behaviour of a one-day fetch:
 
@@ -269,6 +274,8 @@ convention, not implemented in this spec.
 - Content hashes (`sha256` in the manifest, `<sha8>` in archive names) are taken over the payload
   with the RSC render clock (`"now":"$D<iso8601>Z"`) blanked. Bronze still stores the bytes exactly
   as received — the clock is only excluded from change detection.
+- Runner types are `msgspec.Struct` (not dataclasses), and manifest rows are written with
+  `msgspec.json`, so the log format is defined once in `src/ingest/iex/models.py`.
 
 ## Prerequisites
 
