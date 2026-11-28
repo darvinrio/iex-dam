@@ -1,0 +1,37 @@
+
+```text
+- data/ 
+  - bronze/ - raw xls, csvs, htmls
+  - silver_staging/ - bronze parsed into csv or parquet
+  - silver/ - silver staging cleaned, standardized and concated
+  - gold/ - combined and final table
+- src/
+  - ingest/
+    - grid/
+      - backfill.py - backfill
+      - pull.py - pull latest
+      - common.py - common utils
+    - iex/
+      - backfill.py - backfill
+      - pull.py - pull latest
+      - common.py - common utils
+    - ingest.py
+  - parse/
+    - grid/
+      - backfill.py - backfill
+      - upsert.py - insert new data
+      - common.py - common utils
+    - iex/
+      - backfill.py - backfill
+      - upsert.py - insert new data
+      - common.py - common utils
+    - parse.py
+  - silver/
+    - grid/
+      - norm.py - read parsed, standardize columns and concat
+    - iex/
+      - norm.py - read parsed, standardize columns and concat
+    - silver.py
+  - gold/
+    - gold.py - combine
+```
