@@ -1,10 +1,8 @@
-
 ```text
 - data/ 
   - bronze/ - raw xls, csvs, htmls
   - silver_staging/ - bronze parsed into csv or parquet
-  - silver/ - silver staging cleaned, standardized and concated
-  - gold/ - combined and final table
+  - silver_gold/ - duckdb
 - src/
   - ingest/
     - grid/
@@ -26,12 +24,10 @@
       - upsert.py - insert new data
       - common.py - common utils
     - parse.py
-  - silver/
-    - grid/
-      - norm.py - read parsed, standardize columns and concat
-    - iex/
-      - norm.py - read parsed, standardize columns and concat
-    - silver.py
-  - gold/
-    - gold.py - combine
+  - dbt/
+    - silver_staging - source concat and validation
+    - silver/ - read parsed, standardize columns
+    - gold/ - joins
+    - dbt-build - write to duckdb
+- just file
 ```
