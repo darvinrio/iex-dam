@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import msgspec
@@ -27,8 +27,8 @@ from ingest.iex.constants import (
     MANIFEST,
     URL_DATE_FMT,
 )
+from ingest.iex.hashing import content_hash
 from ingest.iex.models import DayResult, ManifestRow, Status
-from ingest.iex.payload import content_hash
 
 
 def bronze_path(day: date) -> Path:
@@ -49,9 +49,7 @@ def _archive_live_file(path: Path) -> Path:
     """Move the current live file under ``archive/<date>/<mtimeZ>_<sha8>.rsc``."""
     stat = path.stat()
     sha8 = content_hash(path.read_bytes())[:8]
-    stamp = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).strftime(
-        "%Y%m%dT%H%M%SZ"
-    )
+    stamp = datetime.fromtimestamp(stat.st_mtime, tz=UTC).strftime("%Y%m%dT%H%M%SZ")
 
     archive_dir = path.parent / "archive" / path.stem
     archive_dir.mkdir(parents=True, exist_ok=True)
@@ -92,7 +90,7 @@ def _append_manifest(row: ManifestRow) -> None:
 
 
 def store_payload(day: date, raw: bytes, *, url: str) -> DayResult:
-    """Write a validated payload, versioning it against the live file on disk.
+    """Write the fetched bytes, versioning them against the live file on disk.
 
     Hashing the live file (rather than the manifest) means a hand-dropped file is
     still handled: identical content is a no-op, different content is archived
@@ -136,7 +134,7 @@ def store_payload(day: date, raw: bytes, *, url: str) -> DayResult:
             interval=INTERVAL,
             dp=DP,
             url=url,
-            fetched_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            fetched_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             bytes=len(raw),
             sha256=payload_sha,
             revision=revision,

@@ -12,7 +12,7 @@ Status = Literal["written", "superseded", "unchanged"]
 
 
 class IngestError(Exception):
-    """A single delivery date could not be fetched or validated."""
+    """A single delivery date could not be fetched (transport failure only)."""
 
 
 class ManifestRow(msgspec.Struct):
