@@ -10,9 +10,9 @@
       - pull.py - pull latest
       - common.py - common utils
     - iex/
-      - backfill.py - backfill
-      - pull.py - pull latest
-      - common.py - common utils
+      - ingest.py - pull for a date
+      - sync.py - backfill or pull a date with repair
+      - cli.py - entry
     - ingest.py
   - parse/
     - grid/

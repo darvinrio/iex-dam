@@ -10,7 +10,6 @@ filtering: the IEX Day-Ahead Market clears 365 days a year.
 
 from __future__ import annotations
 
-import argparse
 import re
 from datetime import date, timedelta
 
@@ -18,7 +17,7 @@ from loguru import logger
 
 import config
 from ingest.iex.constants import SOURCE
-from ingest.iex.ingest import ingest_day, parse_cli_date
+from ingest.iex.ingest import ingest_day
 from ingest.iex.models import Failure, IngestError, SyncReport
 
 # Live bronze files only. The archive lives at ``<month>/archive/<date>/``, one
@@ -110,54 +109,3 @@ def sync(
         unchanged=unchanged,
         failed=failed,
     )
-
-
-# --------------------------------------------------------------------------- #
-# Temporary entrypoint (Task 2 verification; replaced by the CLI in Task 3)
-# --------------------------------------------------------------------------- #
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="python -m ingest.iex.sync",
-        description="Fetch every missing delivery date in a range.",
-    )
-    parser.add_argument("start", metavar="YYYY-MM-DD", help="first delivery date")
-    parser.add_argument("end", metavar="YYYY-MM-DD", help="last delivery date")
-    parser.add_argument(
-        "--refresh",
-        action="store_true",
-        help="re-fetch every date in range, not only the missing ones",
-    )
-    parser.add_argument(
-        "--dry_run",
-        "--dry-run",
-        dest="dry_run",
-        action="store_true",
-        help="list the dates that would be fetched and fetch nothing",
-    )
-    args = parser.parse_args(argv)
-
-    try:
-        start = parse_cli_date(args.start)
-        end = parse_cli_date(args.end)
-    except ValueError as exc:
-        parser.error(str(exc))
-
-    if start > end:
-        parser.error(f"start {start.isoformat()} is after end {end.isoformat()}")
-
-    report = sync(start, end, refresh=args.refresh, dry_run=args.dry_run)
-
-    logger.info(
-        f"{report.fetched} fetched, {report.unchanged} unchanged, "
-        f"{len(report.failed)} failed"
-    )
-    for failure in report.failed:
-        logger.error(f"{failure.delivery_date.isoformat()}: {failure.reason}")
-
-    return 1 if report.failed else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
