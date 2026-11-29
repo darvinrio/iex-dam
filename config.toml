@@ -6,4 +6,4 @@ bronze_dir = "data/bronze"
 timeout_seconds = 30
 
 [ingest.grid]
-timeout_seconds = 60
+timeout_seconds = 30
