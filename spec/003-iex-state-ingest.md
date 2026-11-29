@@ -462,7 +462,7 @@ previous one is reviewed and committed.
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed | — | pending |
+| 0 | Spec reviewed and committed | `da7ca87` | done |
 | 1 | Ingestion: config + one state-month fetch + manifest + archive rules | — | pending |
 | 2 | Sync: month/state gap detection, staleness, gap-fill loop | — | pending |
 | 3 | CLI + `just iex-state-ingest` / `just iex-state-backfill` | — | pending |

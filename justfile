@@ -41,3 +41,7 @@ grid-refresh start="2026-08-01" end="2026-10-31":
 grid-gaps start="2026-08-01" end="2026-10-31":
     # check range for grid data gaps
     uv run --directory src python -m ingest.grid {{start}} {{end}} --dry-run
+
+# TEMPORARY: one state-month, for manual verification only. Removed in Task 3.
+iex-state-fetch month state:
+    uv run --directory src python -m ingest.iex_state.ingest {{month}} {{state}}

@@ -7,3 +7,6 @@ timeout_seconds = 30
 
 [ingest.grid]
 timeout_seconds = 30
+
+[ingest.iex_state]
+timeout_seconds = 30
