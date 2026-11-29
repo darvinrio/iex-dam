@@ -43,3 +43,25 @@ class DayResult(msgspec.Struct, frozen=True):
     sha256: str
     size: int
     archive_path: Path | None = None
+
+
+class Failure(msgspec.Struct, frozen=True):
+    """A delivery date whose request failed, and why."""
+
+    delivery_date: date
+    reason: str
+
+
+class SyncReport(msgspec.Struct):
+    """What a sync run over a date range actually did.
+
+    ``present`` counts dates in the requested range that already had a live
+    bronze file when the run started, so ``expected - present`` is the hole the
+    run set out to fill (before ``--refresh`` widened the set).
+    """
+
+    expected: int
+    present: int
+    fetched: int
+    unchanged: int
+    failed: list[Failure]

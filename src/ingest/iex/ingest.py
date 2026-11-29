@@ -1,7 +1,7 @@
 """Fetch and version one delivery day of IEX Day-Ahead Market data.
 
 One request per delivery date keeps the ``date -> file`` mapping 1:1, which is
-what gap detection and repair are built on.
+what gap detection and sync are built on.
 
 Ingest is a dumb tool: it stores the response bytes verbatim and makes no claim
 about their content. Whether the day is published, complete or usable is the

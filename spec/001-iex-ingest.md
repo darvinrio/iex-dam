@@ -1,6 +1,6 @@
 # IEX Daily Ingest
 
-**Spec revision: 4** — see [Spec revisions](#spec-revisions).
+**Spec revision: 5** — see [Spec revisions](#spec-revisions).
 
 ## Spec revisions
 
@@ -10,6 +10,7 @@
 | 2 | 2026-11-28 | **Revision rule ignores the RSC render clock.** Live probes during Task 1 showed every response embeds a fresh `"now":"$D<iso8601>Z"` render timestamp, so two fetches of the same unchanged day differ byte-for-byte. Hashing raw bytes therefore recorded every re-fetch as `superseded` — a duplicate archive copy and a `revision` bump with no change in market data — and made Task 1's "unchanged" criterion unreachable. `sha256` in the manifest and `<sha8>` in archive names are now taken over the payload with that one field blanked; bronze still stores the bytes exactly as received. Amends "Task 1" step 5 and "Decisions taken". |
 | 3 | 2026-11-28 | **Module split and `msgspec`.** `ingest.py` is now wiring only; transport (`fetch.py`), payload decoding/validation/hashing (`payload.py`), bronze writes and the manifest (`store.py`) and the shared types (`models.py`) are separate modules. Runner types (`ManifestRow`, `DayResult`) are `msgspec.Struct`s, and the manifest line is encoded with `msgspec.json`. Amends "Target layout" and "Task 1 — Ships". |
 | 4 | 2026-11-28 | **Ingest validates nothing but transport success.** Bronze is a dumb fetch-and-store tool: it writes the response bytes verbatim and makes no claim about their content. `decode_payload`, `validate_payload`, the `reportData` walk and the 96-record/date checks are deleted; `payload.py` becomes `hashing.py`, holding only `sha256_hex`/`content_hash` (whose render-clock regex is a byte-level substitution, not parsing). An empty `200` payload (an unpublished date) is now **written** with a revision — a truthful record that the day was asked for and nothing was published — and a later fetch supersedes it. Whether a payload is complete or usable is the downstream orchestrator's decision. `INTERVALS_PER_DAY` stays in `constants.py` as a declared downstream contract (ingest does not read it). `IngestError` now covers transport failures only. Also records a **deferred** idea: `just ingest` re-fetching `today-1 … today` unconditionally so empty payloads self-heal. Amends "Why daily", "Target layout", "Task 1", "Task 2", "Adjacent tasks" and "Decisions taken". |
+| 5 | 2026-11-29 | **`repair.py` is now `sync.py`.** The range layer is not a mode you reach for when something is broken — it is what *every* invocation runs through, the daily `just ingest` included — so the module, its entrypoint, the function and the report type are renamed `sync.py`, `python -m ingest.iex.sync`, `sync()` and `SyncReport`. Behaviour is unchanged. Amends "Target layout", "Task 2" and the TODO table. |
 
 ## Overall task
 
@@ -25,7 +26,7 @@ One code path serves both jobs:
 | `just ingest` | `2026-08-01` → today (IST, inclusive) | fetch every missing date in range — the daily cron |
 
 Both invocations are gap-driven: they never re-fetch a day that already has a bronze file unless
-`--refresh` is passed. `just backfill` is not a separate mode — it is the same repair over an
+`--refresh` is passed. `just backfill` is not a separate mode — it is the same sync over an
 explicit window, which is what makes it safe to re-run. "Present" means *asked and stored*, not
 *has data* — ingest does not inspect payload content (see "Deferred / for review" for the tail
 refresh that closes the gap for the newest day).
@@ -35,7 +36,7 @@ refresh that closes the gap for the newest day).
 ## Why daily
 
 `docs/iex/data.md` caps a single request at 31 days. Per-day requests sidestep that cap and give a
-1:1 date→file mapping, which is the entire basis of gap detection and repair.
+1:1 date→file mapping, which is the entire basis of gap detection and sync.
 
 Live probes against the endpoint on 2026-11-28 established:
 
@@ -67,12 +68,12 @@ src/config.py                   # loads root config.toml; DATA_DIR, BRONZE_DIR, 
 src/ingest/__init__.py
 src/ingest/iex/__init__.py
 src/ingest/iex/constants.py     # feed definition (endpoint, headers, interval, dp, formats, defaults)
-src/ingest/iex/models.py        # msgspec structs (ManifestRow, DayResult) + IngestError
+src/ingest/iex/models.py        # msgspec structs (ManifestRow, DayResult, SyncReport, Failure) + IngestError
 src/ingest/iex/fetch.py         # URL construction + retrying GET
 src/ingest/iex/hashing.py      # content hash (blanks the RSC render clock); no parsing
 src/ingest/iex/store.py         # bronze layout, atomic write, archive, manifest
 src/ingest/iex/ingest.py        # one day: fetch -> store
-src/ingest/iex/repair.py        # expected vs existing dates, repair loop
+src/ingest/iex/sync.py          # expected vs existing dates, gap-fill loop
 src/ingest/iex/cli.py           # argparse, defaults, summary, exit codes
 src/ingest/iex/__main__.py      # `python -m ingest.iex`
 ```
@@ -187,9 +188,9 @@ Human reviewer criterion:
   `data/bronze/iex/2026-08/archive/2026-08-01/`, and the manifest line for that date shows
   `revision: 2` plus the archive path.
 
-## Task 2 — Repair (gap detection over a range)
+## Task 2 — Sync (gap detection over a range)
 
-Ships: `src/ingest/iex/repair.py`.
+Ships: `src/ingest/iex/sync.py`.
 
 Interface:
 
@@ -197,9 +198,9 @@ Interface:
   IEX DAM clears 365 days a year.
 - `existing_dates()` — glob `data/bronze/iex/*/????-??-??.rsc` and fullmatch the basename, so
   `archive/` is excluded by construction. A **zero-byte file counts as missing**. A stored
-  zero-record payload still counts as present: content quality is not repair's business either.
+  zero-record payload still counts as present: content quality is not sync's business either.
 - `missing_dates(start, end)` — deterministic, ascending.
-- `repair(start, end, refresh, dry_run)` — returns a report with `expected`, `present`, `fetched`,
+- `sync(start, end, refresh, dry_run)` — returns a report with `expected`, `present`, `fetched`,
   `unchanged`, and `failed[(date, reason)]`.
 
 `--refresh` re-fetches every date in range through the same ingestion path, so Task 1's revision
@@ -207,7 +208,7 @@ rule handles versioning. `--dry-run` lists missing dates and fetches nothing.
 
 Human reviewer criterion:
 
-- `uv run --directory src python -m ingest.iex.repair 2026-08-01 2026-08-31` logs
+- `uv run --directory src python -m ingest.iex.sync 2026-08-01 2026-08-31` logs
   `31 expected, 31 missing`, fetches exactly those, and ends `31 fetched, 0 failed`.
 - Delete `data/bronze/iex/2026-08/2026-08-14.rsc` and re-run: `31 expected, 1 missing`, only
   `2026-08-14` is refetched.
@@ -314,5 +315,5 @@ previous one is reviewed and committed.
 |---|---|---|---|
 | 0 | Spec reviewed and committed | — | pending |
 | 1 | Ingestion: config + one-day fetch + manifest + archive | — | pending |
-| 2 | Repair: expected/present/missing dates + repair loop | — | pending |
+| 2 | Sync: expected/present/missing dates + gap-fill loop | — | pending |
 | 3 | CLI + `just ingest` / `just backfill` | — | pending |
