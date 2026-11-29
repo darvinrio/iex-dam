@@ -109,7 +109,7 @@ def store_payload(day: date, raw: bytes, *, url: str) -> DayResult:
     if live_sha == payload_sha:
         status: Status = "unchanged"
         revision = revision or 1
-        logger.info(f"{day.isoformat()}: unchanged ({payload_sha[:8]})")
+        logger.debug(f"{day.isoformat()}: unchanged ({payload_sha[:8]})")
     else:
         status = "superseded" if live_sha is not None else "written"
         revision += 1
@@ -121,7 +121,8 @@ def store_payload(day: date, raw: bytes, *, url: str) -> DayResult:
             archive_path = _archive_live_file(path)
         os.replace(tmp_path, path)
 
-        logger.info(
+        log = logger.warning if status == "superseded" else logger.debug
+        log(
             f"{day.isoformat()}: {status} {_relative(path)} "
             f"({len(raw):,} bytes, revision {revision})"
         )
