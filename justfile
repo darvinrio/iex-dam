@@ -20,6 +20,24 @@ gaps start="2026-08-01" end="2026-10-31":
     # check range for data gaps
     uv run --directory src python -m ingest.iex {{start}} {{end}} --dry-run
 
-# Temporary: single-date GRID fetch for manual verification (removed in Task 3).
-grid-fetch date:
-    uv run --directory src python -m ingest.grid.ingest {{date}}
+# GRID-INDIA NLDC daily PSP ingest into the root bronze layer.
+#
+# Same one-code-path split as IEX: `grid-ingest` is the daily cron (today in
+# IST), `grid-backfill` / `grid-refresh` are the same sync over an explicit
+# range. All are gap-driven and safe to re-run.
+
+grid-ingest:
+    # ingest grid data since last update
+    uv run --directory src python -m ingest.grid
+
+grid-backfill start="2026-08-01" end="2026-10-31":
+    # backfill grid data between range, doesnt repull
+    uv run --directory src python -m ingest.grid {{start}} {{end}}
+
+grid-refresh start="2026-08-01" end="2026-10-31":
+    # backfill grid data between range, repulls and checks sha match
+    uv run --directory src python -m ingest.grid {{start}} {{end}} --refresh
+
+grid-gaps start="2026-08-01" end="2026-10-31":
+    # check range for grid data gaps
+    uv run --directory src python -m ingest.grid {{start}} {{end}} --dry-run
