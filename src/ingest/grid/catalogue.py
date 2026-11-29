@@ -13,7 +13,7 @@ tuple is never sorted or trimmed in place.
 from __future__ import annotations
 
 from datetime import date, datetime
-from functools import lru_cache
+from functools import cache
 
 import msgspec
 from loguru import logger
@@ -41,11 +41,11 @@ def fy_labels(start: date, end: date) -> list[str]:
     return [f"{year}-{str(year + 1)[2:]}" for year in range(first, last + 1)]
 
 
-@lru_cache(maxsize=None)
+@cache
 def list_files(fy: str) -> tuple[CatalogueEntry, ...]:
     """Every entry the catalogue lists for a financial year, unfiltered.
 
-    Failures are not memoised: ``lru_cache`` keeps only successful returns, so a
+    Failures are not memoised: ``cache`` keeps only successful returns, so a
     failed POST is retried by the next caller.
     """
     raw = fetch_catalogue(fy)
