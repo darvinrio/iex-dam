@@ -16,21 +16,17 @@ up. Only revisions to an already-stored date need ``--refresh``.
 
 from __future__ import annotations
 
-import argparse
-import os
 import re
-import sys
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from loguru import logger
 
 import config
 from ingest.grid.catalogue import entries_between
-from ingest.grid.constants import CLI_DATE_FMT, SOURCE
+from ingest.grid.constants import SOURCE
 from ingest.grid.ingest import ingest_day
 from ingest.grid.models import (
     CatalogueEntry,
-    CatalogueError,
     Failure,
     IngestError,
     SyncReport,
@@ -157,66 +153,3 @@ def sync(
         unpublished=unpublished,
         failed=failed,
     )
-
-
-LOG_FORMAT = (
-    "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | "
-    "<level>{message}</level>"
-)
-
-
-def _main(argv: list[str] | None = None) -> int:
-    """Temporary range entrypoint for manual verification (Task 2 only)."""
-    parser = argparse.ArgumentParser(
-        prog="python -m ingest.grid.sync",
-        description="Fetch every missing delivery date in a range into bronze.",
-    )
-    parser.add_argument("start", metavar="START", help="first delivery date, YYYY-MM-DD")
-    parser.add_argument("end", metavar="END", help="last delivery date, YYYY-MM-DD")
-    parser.add_argument("--refresh", action="store_true", help="re-fetch every date in range")
-    parser.add_argument(
-        "--dry-run",
-        "--dry_run",
-        dest="dry_run",
-        action="store_true",
-        help="list the dates that would be fetched and fetch nothing",
-    )
-    args = parser.parse_args(argv)
-
-    try:
-        start = datetime.strptime(args.start, CLI_DATE_FMT).date()
-        end = datetime.strptime(args.end, CLI_DATE_FMT).date()
-    except ValueError:
-        parser.error("dates must be YYYY-MM-DD")
-    if start > end:
-        parser.error(f"start {start.isoformat()} is after end {end.isoformat()}")
-
-    logger.remove()
-    logger.add(
-        sys.stderr,
-        level=os.environ.get("LOG_LEVEL", "INFO").upper(),
-        format=LOG_FORMAT,
-    )
-
-    try:
-        report = sync(start, end, refresh=args.refresh, dry_run=args.dry_run)
-    except CatalogueError as exc:
-        logger.error(f"catalogue unreadable — {exc}")
-        return 1
-
-    logger.info(
-        f"{report.expected} expected, {report.present} present, "
-        f"{report.fetched} fetched, {report.unchanged} unchanged, "
-        f"{len(report.unpublished)} unpublished, {len(report.failed)} failed"
-        + (" (dry run)" if args.dry_run else "")
-    )
-    for day in report.unpublished:
-        logger.warning(f"{day.isoformat()}: unpublished")
-    for failure in report.failed:
-        logger.error(f"{failure.delivery_date.isoformat()}: {failure.reason}")
-
-    return 1 if report.failed else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(_main())
