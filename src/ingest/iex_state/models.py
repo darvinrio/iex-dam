@@ -57,3 +57,21 @@ class Failure(msgspec.Struct, frozen=True):
     month: str
     state: str
     reason: str
+
+
+class SyncReport(msgspec.Struct):
+    """What a sync run over a range of months actually did.
+
+    ``present`` counts state-months in the requested range that already had a
+    live bronze file when the run started, so ``expected - present`` is the hole
+    the run set out to fill (before ``--refresh`` widened the set). ``missing``
+    is that hole; ``fetched``/``unchanged`` are what the run actually got.
+    """
+
+    months: int
+    expected: int
+    present: int
+    missing: int
+    fetched: int
+    unchanged: int
+    failed: list[Failure]

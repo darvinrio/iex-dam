@@ -42,6 +42,24 @@ grid-gaps start="2026-08-01" end="2026-10-31":
     # check range for grid data gaps
     uv run --directory src python -m ingest.grid {{start}} {{end}} --dry-run
 
-# TEMPORARY: one state-month, for manual verification only. Removed in Task 3.
-iex-state-fetch month state:
-    uv run --directory src python -m ingest.iex_state.ingest {{month}} {{state}}
+# IEX state-wise DSM ingest into the root bronze layer.
+#
+# Same one-code-path split as IEX/grid: `iex-state-ingest` is the daily cron
+# (today in IST), `iex-state-backfill` / `-refresh` are the same sync over an
+# explicit range. All are gap-driven and safe to re-run.
+
+iex-state-ingest:
+    # ingest iex state data since last update
+    uv run --directory src python -m ingest.iex_state
+
+iex-state-backfill start="2026-08-01" end="2026-10-31":
+    # backfill iex state data between range, doesnt repull
+    uv run --directory src python -m ingest.iex_state {{start}} {{end}}
+
+iex-state-refresh start="2026-08-01" end="2026-10-31":
+    # backfill iex state data between range, repulls and checks sha match
+    uv run --directory src python -m ingest.iex_state {{start}} {{end}} --refresh
+
+iex-state-gaps start="2026-08-01" end="2026-10-31":
+    # check range for iex state data gaps
+    uv run --directory src python -m ingest.iex_state {{start}} {{end}} --dry-run

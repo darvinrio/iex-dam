@@ -15,14 +15,13 @@ together for a single state-month.
 
 from __future__ import annotations
 
-import argparse
 from datetime import date
 
 from loguru import logger
 
 from ingest.iex_state.constants import BASE_URL
 from ingest.iex_state.fetch import build_form_data, fetch_page
-from ingest.iex_state.models import IngestError, StateMonthResult
+from ingest.iex_state.models import StateMonthResult
 from ingest.iex_state.store import store_payload
 
 
@@ -41,29 +40,3 @@ def ingest_state_month(
 
     raw = fetch_page(form)
     return store_payload(month, state, raw, url=BASE_URL, today=today)
-
-
-def main(argv: list[str] | None = None) -> int:
-    """Manual verification entrypoint, replaced by the package CLI in Task 3."""
-    parser = argparse.ArgumentParser(
-        prog="python -m ingest.iex_state.ingest",
-        description="Fetch one state-month into bronze.",
-    )
-    parser.add_argument("month", metavar="MONTH", help="calendar month, YYYY-MM")
-    parser.add_argument("state", metavar="STATE", help="area_code[] form value")
-    args = parser.parse_args(argv)
-
-    try:
-        result = ingest_state_month(args.month, args.state)
-    except ValueError as exc:
-        parser.error(str(exc))
-    except IngestError as exc:
-        logger.error(f"{args.month} {args.state}: failed — {exc}")
-        return 1
-
-    print(result.path)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
