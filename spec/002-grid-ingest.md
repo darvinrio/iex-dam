@@ -373,7 +373,7 @@ previous one is reviewed and committed.
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed | — | pending |
+| 0 | Spec reviewed and committed | `738cc97` | done |
 | 1 | Ingestion: catalogue + one-day fetch + manifest + archive | — | pending |
 | 2 | Sync: expected/present/missing dates, unpublished, gap-fill loop | — | pending |
 | 3 | CLI + `just grid-ingest` / `just grid-backfill` | — | pending |

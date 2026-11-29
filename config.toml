@@ -4,3 +4,6 @@ bronze_dir = "data/bronze"
 
 [ingest.iex]
 timeout_seconds = 30
+
+[ingest.grid]
+timeout_seconds = 60

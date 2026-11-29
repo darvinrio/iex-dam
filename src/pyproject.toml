@@ -1,7 +1,7 @@
 [project]
 name = "ingest"
 version = "0.1.0"
-description = "Bronze-layer ingestion for the IEX day-ahead market"
+description = "Bronze-layer ingestion for the IEX and GRID-INDIA feeds"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28",

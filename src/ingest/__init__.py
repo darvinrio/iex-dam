@@ -1,1 +1,1 @@
-"""Ingestion for the IEX feed."""
+"""Bronze-layer ingestion for the IEX and GRID-INDIA feeds."""

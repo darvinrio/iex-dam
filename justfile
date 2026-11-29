@@ -19,3 +19,7 @@ refresh start="2026-08-01" end="2026-10-31":
 gaps start="2026-08-01" end="2026-10-31":
     # check range for data gaps
     uv run --directory src python -m ingest.iex {{start}} {{end}} --dry-run
+
+# Temporary: single-date GRID fetch for manual verification (removed in Task 3).
+grid-fetch date:
+    uv run --directory src python -m ingest.grid.ingest {{date}}

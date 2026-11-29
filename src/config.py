@@ -76,3 +76,4 @@ DATA_DIR = _repo_path("paths", "data_dir")
 BRONZE_DIR = _repo_path("paths", "bronze_dir")
 
 IEX_TIMEOUT_SECONDS = _number("ingest.iex", "timeout_seconds")
+GRID_TIMEOUT_SECONDS = _number("ingest.grid", "timeout_seconds")
