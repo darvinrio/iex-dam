@@ -112,11 +112,21 @@ flowchart TB
 * DuckDB is lightweight, and has a inbuilt SQL UI to quickly run queries
 * DBT Silver layer performs first level of transformations, standardizing timestamps and state aliases.
 * DBT Gold layer combines tables from DBT Silver to prepare Feature set. 
+* Published timestamp act as gate for which revision is used for building features. 
 * Feature combination is done such as:
     ```sql
-    IEX_DAM i join GRID g on i.date=g.date+2 -- GRID settlements from 2 days ago as feature
-    IEX_DAM i join IEX_DAM i_prev on i.date = i_prev.date+1 -- previous day DAM as feature
-    IEX_DAM i join IEX_STATE is_prev on i.date = is_prev.date+1 -- previous day DAM for states as feature
+    IEX_DAM i join GRID g 
+        -- GRID settlements from 2 days ago as feature
+        on i.date=g.date+2 
+        and i.date-1>g.published_at
+    IEX_DAM i join IEX_DAM i_prev 
+        -- previous day DAM as feature
+        on i.date = i_prev.date+1 
+        and i.date-1>is_prev.published_at
+    IEX_DAM i join IEX_STATE is_prev 
+        -- previous day DAM for states as feature
+        on i.date = is_prev.date+1 
+        and i.date-1>is_prev.published_at
     ```
     eg: 
     Label: 30th Nov DAM
@@ -128,3 +138,4 @@ flowchart TB
 * GRID data contains Institutions like Jamnagar. I havent handled how these instituitions are supposed to look like in GRID data.
 * New file containing Empty data, supersedes previous file with data
 * Changes to GRID report, will break pipeline and will require manual intervention
+* Historical data for DAM published timing are not available. So arbitrarily 1PM is selected. i.e Its assumed, all historical DAM is available on the previous day at 1PM.
