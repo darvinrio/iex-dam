@@ -1,9 +1,9 @@
-"""Command-line entrypoint: ``python -m ingest.iex_state [start] [end] [--refresh] [--dry-run]``.
+"""Command-line entrypoint: ``python -m ingest.iex_state [start] [end] [--refresh] [--tail] [--dry-run]``.
 
-One code path for both jobs. ``just iex-state-backfill`` is this same sync over an
-explicit window; ``just iex-state-ingest`` is the daily cron, with ``end``
-defaulting to today in Asia/Kolkata so a 00:30 IST run does not resolve "today"
-in UTC.
+One code path for both jobs. ``just iex-state-backfill`` is this same sync over
+an explicit window; ``just iex-state-ingest`` is the daily cron, with ``end``
+defaulting to today in Asia/Kolkata and ``--tail`` re-checking the last
+``TAIL_REFRESH_DAYS`` calendar days.
 
 Dates are ``YYYY-MM-DD`` only. A mid-month ``start`` is not an error: the range
 is rounded out to whole months, because a month file is the unit.
@@ -21,7 +21,12 @@ from zoneinfo import ZoneInfo
 
 from loguru import logger
 
-from ingest.iex_state.constants import CLI_DATE_FMT, DEFAULT_START, TZ
+from ingest.iex_state.constants import (
+    CLI_DATE_FMT,
+    DEFAULT_START,
+    TAIL_REFRESH_DAYS,
+    TZ,
+)
 from ingest.iex_state.models import SyncReport
 from ingest.iex_state.sync import sync
 
@@ -72,6 +77,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="re-fetch every state-month in range, not only the missing/stale ones",
     )
     parser.add_argument(
+        "--tail",
+        action="store_true",
+        help=(
+            f"also re-check the last {TAIL_REFRESH_DAYS} calendar days of the range "
+            "(the daily cron; catches revisions published after the first fetch)"
+        ),
+    )
+    parser.add_argument(
         "--dry-run",
         "--dry_run",
         dest="dry_run",
@@ -111,7 +124,13 @@ def main(argv: list[str] | None = None) -> int:
     if start > end:
         parser.error(f"start {start.isoformat()} is after end {end.isoformat()}")
 
-    report = sync(start, end, refresh=args.refresh, dry_run=args.dry_run)
+    report = sync(
+        start,
+        end,
+        refresh=args.refresh,
+        tail_days=0 if args.refresh or not args.tail else TAIL_REFRESH_DAYS,
+        dry_run=args.dry_run,
+    )
     log_summary(report, dry_run=args.dry_run)
 
     return 1 if report.failed else 0

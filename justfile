@@ -1,22 +1,23 @@
 # IEX day-ahead ingest into the root bronze layer.
 #
-# One code path, two windows: `ingest` is the daily cron (today in IST),
-# `backfill` is the same sync over an explicit range. Both are gap-driven and
-# safe to re-run.
+# One code path, two windows: `iex-ingest` is the daily cron (today in IST),
+# `iex-backfill` is the same sync over an explicit range. Both are gap-driven and
+# safe to re-run. `iex-ingest` adds a 3-day tail so a revision published after
+# the first fetch is still picked up.
 
-ingest:
-    # ingest data since last update
-    uv run --directory src python -m ingest.iex
+iex-ingest:
+    # ingest iex data since last update, re-checking the last 3 days for revisions
+    uv run --directory src python -m ingest.iex --tail
 
-backfill start="2026-08-01" end="2026-10-31":
+iex-backfill start="2026-08-01" end="2026-10-31":
     # backfill data since between range, doesnt repull
     uv run --directory src python -m ingest.iex {{start}} {{end}}
 
-refresh start="2026-08-01" end="2026-10-31":
+iex-refresh start="2026-08-01" end="2026-10-31":
     # backfill data since between range, repulls and checks sha match
     uv run --directory src python -m ingest.iex {{start}} {{end}} --refresh
 
-gaps start="2026-08-01" end="2026-10-31":
+iex-gaps start="2026-08-01" end="2026-10-31":
     # check range for data gaps
     uv run --directory src python -m ingest.iex {{start}} {{end}} --dry-run
 
@@ -120,8 +121,8 @@ grid-zonal-parse-gaps start="2026-08-01" end="2026-10-31":
 # explicit range. All are gap-driven and safe to re-run.
 
 iex-state-ingest:
-    # ingest iex state data since last update
-    uv run --directory src python -m ingest.iex_state
+    # ingest iex state data since last update, re-checking the last 3 days for revisions
+    uv run --directory src python -m ingest.iex_state --tail
 
 iex-state-backfill start="2026-08-01" end="2026-10-31":
     # backfill iex state data between range, doesnt repull

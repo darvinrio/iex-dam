@@ -82,7 +82,7 @@ def parse_ts(value: Any) -> datetime | None:
     return None
 
 
-def _observed_at(row: Mapping[str, Any]) -> datetime:
+def observed_at(row: Mapping[str, Any]) -> datetime:
     """Earliest observation of a fetch event, fallback chain ending at 1970.
 
     Rows are written in the current format, so the chain is defensive: it also
@@ -162,7 +162,7 @@ def revisions(rows: list[dict[str, Any]]) -> list[Revision]:
 
     merged: list[Revision] = []
     for sha, events in grouped.items():
-        ordered = sorted(events, key=_observed_at)
+        ordered = sorted(events, key=observed_at)
 
         published: tuple[datetime, str] | None = None
         for event in ordered:
@@ -173,8 +173,8 @@ def revisions(rows: list[dict[str, Any]]) -> list[Revision]:
             if published is None or stamp < published[0]:
                 published = (stamp, str(source))
 
-        first = _observed_at(ordered[0])
-        last = max(_observed_at(event) for event in ordered)
+        first = observed_at(ordered[0])
+        last = max(observed_at(event) for event in ordered)
         merged.append(
             Revision(
                 sha256=sha,

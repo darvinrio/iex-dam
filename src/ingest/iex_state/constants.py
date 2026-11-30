@@ -76,12 +76,23 @@ MONTH_FMT = "%Y-%m"
 WIRE_DATE_FMT = "%Y-%m-%d"
 CLI_DATE_FMT = "%Y-%m-%d"
 
+# A page revision is named for its first observation and content: the DSM feed
+# carries no publisher clock. ``unknown`` stands in when no observation exists.
+REVISION_TS_FMT = "%Y%m%dT%H%M"
+UNKNOWN_STAMP = "unknown"
+
 # Declared downstream contract: every published delivery date has 96 blocks.
 # Ingest never reads it.
 INTERVALS_PER_DAY = 96
 
 DEFAULT_START = "2026-08-01"
 TZ = "Asia/Kolkata"
+
+# Every daily run re-checks the last N calendar days even when their month page
+# is already stored: a revision published after the first fetch is invisible to
+# a missing-only cron. ``iex-state-backfill`` stays missing-only; ``--refresh``
+# still means the whole requested range.
+TAIL_REFRESH_DAYS = 3
 
 RETRY_ATTEMPTS = 3
 RETRY_BACKOFF = 2.0

@@ -2,16 +2,17 @@
 
 The feed's unit is a calendar month, so the range is rounded out to whole
 months: a request for 2026-11-01…2026-11-03 covers all of November, and the
-stored file is always the full month.
+stored page is always the full month.
 
-"Present" means *asked and stored*: a live bronze file exists and is not empty.
-Ingest never parses the page, so a stored zero-row month still counts as present
-— content quality is the parser's question.
+"Present" means *asked and stored*: at least one non-empty revision file exists
+for the state-month. Ingest never parses the page, so a stored zero-row month
+still counts as present — content quality is the parser's question.
 
 A present state-month is still refreshed when it is **open** (the month has not
 closed, so its page grows daily) or **closed but incomplete** (its last recorded
-fetch predates the instant the month ended). Completeness is read from the
-manifest, not the live file's inode: a ``cp`` or restore rewrites mtime but
+fetch predates the instant the month ended), and the daily cron additionally
+re-checks the last ``TAIL_REFRESH_DAYS`` calendar days. Completeness is read from
+the manifest, not the live file's inode: a ``cp`` or restore rewrites mtime but
 cannot rewrite the manifest, so a half-fetched month stays stale until it is
 actually completed. mtime is only the fallback for a key with no manifest row
 (a hand-dropped file).
@@ -19,8 +20,7 @@ actually completed. mtime is only the fallback for a key with no manifest row
 
 from __future__ import annotations
 
-import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from loguru import logger
 
@@ -36,15 +36,11 @@ from ingest.iex_state.ingest import ingest_state_month
 from ingest.iex_state.models import Failure, IngestError, SyncReport
 from ingest.iex_state.store import (
     bronze_path,
-    manifest_index,
     month_closed,
     month_end_instant,
+    observation_index,
     today_ist,
 )
-
-# Live bronze files only. The archive lives at ``<month>/archive/<state>/*.html``,
-# one directory deeper, so a ``<month>/*.html`` glob cannot see it.
-LIVE_NAME = re.compile(r".+\.html")
 
 # ``state_slug`` -> form value, so a slug read off a path maps back to the key
 # the manifest uses (``N1_J_K`` -> ``N1_J&K``).
@@ -74,37 +70,31 @@ def expected_state_months(start: date, end: date) -> list[tuple[str, str]]:
 
 
 def existing_state_months() -> set[tuple[str, str]]:
-    """``(month, state_slug)`` for every non-empty live bronze file.
+    """``(month, state_slug)`` for every state-month with a non-empty revision.
 
     A zero-byte file counts as missing: it is a failed write, not a fetch.
-    Reading ``(month, slug)`` off the path excludes ``archive/`` by construction.
+    Reading ``(month, slug)`` off ``<month>/<slug>/<file>`` keeps anything nested
+    one level deeper out of the set by construction.
     """
     root = config.BRONZE_DIR / SOURCE / SEGMENT_NAMES.get(SEGMENT, SEGMENT)
     found: set[tuple[str, str]] = set()
     if not root.is_dir():
         return found
 
-    for path in root.glob("*/*.html"):
-        if not LIVE_NAME.fullmatch(path.name):
-            continue
+    for path in root.glob("*/*/*.html"):
         if not path.is_file() or path.stat().st_size == 0:
             continue
-        found.add((path.parent.name, path.stem))
+        found.add((path.parent.parent.name, path.parent.name))
     return found
 
 
-def last_fetch_at(segment: str, month: str, state: str) -> str | None:
-    """Newest ``fetched_at`` the manifest records for a key, or ``None``.
+def last_fetch_at(segment: str, month: str, state: str) -> datetime | None:
+    """Newest observation the manifest records for a key, or ``None``.
 
     Raises nothing: a key with no manifest row is a hand-dropped file, and its
     inode is the only record there is.
     """
-    entry = manifest_index().get((segment, month, state))
-    return entry[1] if entry else None
-
-
-def _parse_fetched_at(value: str) -> datetime:
-    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    return observation_index().get((segment, month, state))
 
 
 def _last_fetch_instant(month: str, state: str) -> datetime | None:
@@ -114,8 +104,8 @@ def _last_fetch_instant(month: str, state: str) -> datetime | None:
     ``cp`` or restore that bumps mtime to "now" would hide a half-fetched month.
     """
     recorded = last_fetch_at(SEGMENT, month, state)
-    if recorded:
-        return _parse_fetched_at(recorded)
+    if recorded is not None:
+        return recorded
     path = bronze_path(month, state)
     if path.is_file():
         return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
@@ -153,15 +143,18 @@ def sync(
     end: date,
     *,
     refresh: bool = False,
+    tail_days: int = 0,
     dry_run: bool = False,
     today: date | None = None,
 ) -> SyncReport:
     """Fetch the missing (and stale) state-months in range, or all on refresh.
 
-    Every state-month goes through the same one-month path, so ``--refresh``
-    gets Task 1's revision rule for free: unchanged content is a no-op, changed
-    content is archived before the live file is replaced. A failed state-month is
-    recorded and does not stop the rest of the range.
+    ``tail_days`` adds the month(s) covering the last N calendar days to the
+    target set, so the daily cron re-reads the freshest page even if it was
+    already stored. Every state-month goes through the same one-month path, so a
+    refresh of identical bytes appends an ``unchanged`` manifest row and leaves
+    the file alone. A failed state-month is recorded and does not stop the rest
+    of the range.
     """
     today = today or today_ist()
     months = expected_months(start, end)
@@ -179,6 +172,16 @@ def sync(
         stale = stale_state_months(start, end, today=today)
         seen = set(missing)
         targets = missing + [target for target in stale if target not in seen]
+
+        if tail_days > 0:
+            tail_start = end - timedelta(days=tail_days - 1)
+            tail_months = set(expected_months(tail_start, end))
+            seen.update(targets)
+            targets += [
+                (m, s)
+                for (m, s) in expected
+                if m in tail_months and (m, s) not in seen
+            ]
 
     logger.info(
         f"{len(months)} month{'s' if len(months) != 1 else ''}, "
