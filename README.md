@@ -45,7 +45,7 @@ We use D-2 Energy data, since at 11 AM, we only have the previous day's values.
     - We grab national level, 15 minute granualar Clearing Price, Clearing Volume
     - The data is scraped as a `.rsc`(React Server Component) from the API powering the website
     - The `.rsc` contains a content JSON, which stores the data
-    - Volume is in MW, and it need to be multiplied by 4 to get MWh (Power is steady through 15 minutes)
+    - Volume is in MW, and it need to be multiplied by 0.25 to get MWh (Power is steady through 15 minutes)
 2. IEX Market Data State breakdown - [IEX RTM Price](https://iexrtmprice.com/DSM_Data/)
     - We grab state level, 15 minute granular Clearing Price, Cleared Buy, Cleared Sell
     - The data is scraped as `.html` as the web page can be pulled with the data as table
@@ -84,36 +84,41 @@ flowchart TB
 
 ## Choices
 
-* Data Sources:
-    * `.xls` for GRID over `.pdf` since xls is easier to parse
-    * `.rsc` over `.pdf` 
+- Data Sources:
+    - `.xls` for GRID over `.pdf` since xls is easier to parse
+    - `.rsc` over `.pdf` 
       1. `rsc` can be pulled programmatically, `pdf` downloads are manual
       2. has the data already parsed into a JSON, which most dataframes can handle
-    * `html` over `.xls` since `html` can be pulled programmatically, `xls` downloads are manual
-* We retain revised data. 
-    * Both IEX data and GRID data are subject to revision time buffers.
-    * GRID has an append log, where historical revisions can be fetched
-    * IEX only has final data historically, and MCV can update as the data is revised for various reasons
-* All bronze files are stored as it is. 
-    * To differentiate between two versions, we hash the contents.
-    * The contents to be hashed vary based on the file
-      * GRID `.xls` - the entire file is hashed, as reports published are not editable and revised reports and new reports
-      * IEX `.rsc` - only the json component is hashed, since the rsc contains timestamp and other signature components, that vary every pull, even if content is same
-      * IEX State `html` - only table component is hashed, since html contains signature components, that change every pull
-    * GRID and IEX are stored as daily
-    * IEX State is stored monthly - Daily pull would result in a large number of html files (30 * 35) for a single month, half of which is html boiler plate. Moreover, the api has a 1 to 1.5s consistent response latency. So a script would take around an hours for a pull of 3 months worth of daily data
-* Ingest automatically detects missing files, i.e daily or monthly gaps and tries to fill them. 
-* Ingest only detects revisions when `--refresh` is passed, or the ingestion is within the buffer period passed as `--tail`. `tail` is set to 3 days, so last 3 days of data is always checked for revisions. 
-* Hash comparisons allow revisions to supersede. `--refresh` and `--tail` all ways pull new data. but a new file is appended, only when the content changes, and thus the content hash changes.
-* Ingestion data is stored as a `manifest` which flows downstream, carrying `shasum`, `last_ingest_ts`, `published_at`
-* Parsing converts all files to parquets on a daily granularity. This allows DBT to auto concatenate the parquet files while setting source up.
-* Parsing doesnt validate. A intra day gap, or empty file gets parsed as it is to the parquet file. DBT flags gaps.
-* DBT chosen for post parsing analytics engineering, since all processing is SQL and has a strong suit of default tests.
-* DuckDB is lightweight, and has a inbuilt SQL UI to quickly run queries
-* DBT Silver layer performs first level of transformations, standardizing timestamps and state aliases.
-* DBT Gold layer combines tables from DBT Silver to prepare Feature set. 
-* Published timestamp act as gate for which revision is used for building features. 
-* Every silver model has the following metadata to trackback the values
+    - `html` over `.xls` since `html` can be pulled programmatically, `xls` downloads are manual
+- We retain revised data. 
+    - Both IEX data and GRID data are subject to revision time buffers.
+    - GRID has an append log, where historical revisions can be fetched
+    - IEX only has final data historically, and MCV can update as the data is revised for various reasons
+- All bronze files are stored as it is. 
+    - To differentiate between two versions, we hash the contents.
+    - The contents to be hashed vary based on the file
+    - GRID `.xls` - the entire file is hashed, as reports published are not editable and revised reports and new reports
+    - IEX `.rsc` - only the json component is hashed, since the rsc contains timestamp and other signature components, that vary every pull, even if content is same
+    - IEX State `html` - only table component is hashed, since html contains signature components, that change every pull
+    - GRID and IEX are stored as daily
+    - IEX State is stored monthly - Daily pull would result in a large number of html files (30 * 35) for a single month, half of which is html boiler plate. Moreover, the api has a 1 to 1.5s consistent response latency. So a script would take around an hours for a pull of 3 months worth of daily data
+- Ingest automatically detects missing files, i.e daily or monthly gaps and tries to fill them. 
+- Ingest only detects revisions when `--refresh` is passed, or the ingestion is within the buffer period passed as `--tail`. `tail` is set to default 3 days, so last 3 days of data is always checked for revisions. 
+- Hash comparisons allow revisions to supersede. `--refresh` and `--tail` all ways pull new data. but a new file is appended, only when the content changes, and thus the content hash changes.
+- Ingestion data is stored as a `manifest` which flows downstream, carrying `sha256, first_ingested_at, last_ingested_at, published_ist, published_source, revision`
+- Parsing converts all files to parquets on a daily granularity. This allows DBT to auto concatenate the parquet files while setting source up.
+- Parsing doesnt validate. A intra day gap, or empty file gets parsed as it is to the parquet file. DBT flags gaps.
+- DBT chosen for post parsing analytics engineering, since all processing is SQL and has a strong suit of default tests.
+- DuckDB is lightweight, and has a inbuilt SQL UI to quickly run queries
+- DBT Silver layer performs first level of transformations, standardizing timestamps and state aliases.
+- DBT Silver layer checks for expected row counts, missing gaps in 15 minute or daily data, missing state aliases
+- All timestamps are in IST. Timezone is stripped to remove confusion.
+- DBT Gold layer combines tables from DBT Silver to prepare Feature set. 
+- All Energy units are standardized to `MWh` 
+  - 1MU = 1000 MWh 
+  - 1 MW in 15 min range = 0.25 MWh
+- Published timestamp act as gate for which revision is used for building features. 
+- Every silver model has the following metadata to trackback the values
   ```sql
     source_file,
     published_ist,
@@ -124,7 +129,7 @@ flowchart TB
     sha256,
     is_latest_revision
   ```
-* Feature combination is done such as (psuedocode):
+- Feature combination is done such as (psuedocode):
     ```sql
     IEX_DAM i join GRID g 
         -- GRID settlements from 2 days ago as feature
@@ -144,9 +149,10 @@ flowchart TB
     Features: at time of Nov 29th 11AM
         1. 29th Nov DAM - available from Nov 28th
         2. 28th Grid - available on Nov 29th morning
+- 92 days of data (Aug 31, Sep 30, Oct 31) -> 8832 rows in the features table. Energy data for the full 92 days was pulled. 
 
 ## Gaps
-* GRID data contains Institutions like Jamnagar. I havent handled how these instituitions are supposed to look like in GRID data.
+* GRID data contains entities like Jamnagar. I havent handled how these instituitions are supposed to look like in GRID data. They exist in GRID data, but are not utilized downstream
 * New file containing Empty data, supersedes previous file with data
 * Changes to GRID report, will break pipeline and will require manual intervention
 * Historical data for DAM published timing are not available. So arbitrarily 1PM is selected. i.e Its assumed, all historical DAM is available on the previous day at 1PM.
