@@ -384,4 +384,4 @@ one is reviewed and committed.
 | 0 | Spec reviewed and committed | `c7ef772` | done |
 | 1 | One state-month parse: selectolax + extract + schema + atomic parquet write | `05849f9` | done |
 | 2 | Range parse: state-month discovery + staleness/empty loop | `981970c`, `3abe490` | done |
-| 3 | CLI + `just iex-state-parse*` | — | in review |
+| 3 | CLI + `just iex-state-parse*` | `a5ab984` | in review |
