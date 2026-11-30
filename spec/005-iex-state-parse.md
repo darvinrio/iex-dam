@@ -1,12 +1,13 @@
 # IEX State-wise DSM Parsing
 
-**Spec revision: 1** — see [Spec revisions](#spec-revisions).
+**Spec revision: 2** — see [Spec revisions](#spec-revisions).
 
 ## Spec revisions
 
 | Rev | Date | Change |
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec: one parquet per bronze state-month, `selectolax` table extraction, declared nine-column Utf8 schema, bronze-hash staleness via parquet metadata, non-blocking failures, month-rounded range, CLI and just targets. |
+| 2 | 2026-11-30 | `iex-state-parse` takes optional `start`/`end` so the usage-error criterion reaches argparse instead of failing inside `just`. A live bronze slug that is not in `STATE_BY_SLUG` is an explicit per-file failure class rather than a `KeyError` that aborts the range. |
 
 ## Overall task
 
@@ -21,10 +22,11 @@ Parsing is strictly per-file:
 - Pure parsing only: read `table#example tbody tr`, keep every `<td>` value verbatim as text, add
   file provenance. No value validation, no casting of numbers or dates, no dedupe, no completeness
   checks (96-blocks-per-day, 28–31 days per month), no row-date-within-month reconciliation.
-- Two failure classes only, both **non-blocking**: the payload cannot be read (missing/untagged
-  `table#example`), or a data row does not have the declared number of cells. Each is logged at ERROR
-  for that state-month and the run continues; the CLI exits `1` if any occurred. The ERROR log + exit
-  code is the alert; there is no external notifier in the repo.
+- Three failure classes only, all **non-blocking**: the payload cannot be read (missing/untagged
+  `table#example`), a data row does not have the declared number of cells, or the bronze filename's
+  slug is not a known state. Each is logged at ERROR for that state-month and the run continues; the
+  CLI exits `1` if any occurred. The ERROR log + exit code is the alert; there is no external
+  notifier in the repo.
 - Informational outcomes (zero data rows, already up to date) are never alerts.
 
 `prototype/` stays untouched. It remains the reference implementation.
@@ -207,7 +209,9 @@ Behaviour:
 5. Zero data rows → `empty`: remove any existing parquet, write nothing, INFO log.
 6. Build `pl.DataFrame(rows, schema=COLUMNS, orient="row")`, append `bid_area` / `state` (from the
    path via `STATE_BY_SLUG` and a first-`_` split), `month`, and `source_file` (relative path), then
-   cast/select to `OUTPUT_SCHEMA`.
+   cast/select to `OUTPUT_SCHEMA`. A slug with no `STATE_BY_SLUG` entry (a stray `*.html` in the live
+   directory) is a `ParseError("unknown state slug: …")` before any frame is built — never a raw
+   `KeyError`.
 7. Write atomically: `frame.write_parquet(<path>.tmp, metadata=…)` then `os.replace`. Metadata holds
    `source_sha256`, `source_path`, `parsed_at` (UTC). Create the month directory first.
 8. Return `FileResult(month, state, status, path, rows, sha256)` where status is
@@ -243,7 +247,9 @@ Interface:
 - Missing bronze state-months in the range are reported as a WARNING (`expected_state_months` minus
   present) and are not failures; filling them is ingest's job.
 - Per state-month: skip when the stored `source_sha256` matches the bronze `content_hash`; parse
-  otherwise (or always on `--refresh`). A failing state-month is recorded and does not stop the range.
+  otherwise (or always on `--refresh`). A failing state-month is recorded and does not stop the range,
+  and that includes an unknown state slug: a stray `*.html` in the live directory is a recorded
+  failure, not an abort.
 - `--dry-run` reports what each state-month would do (`parse` / `up to date` / `empty`) and writes
   nothing.
 - `ParseReport` counts: `files`, `written`, `unchanged`, `empty`, `failed[(month, state, reason)]`.
@@ -260,6 +266,9 @@ Human reviewer criterion:
   two days' worth.
 - A corrupt/malformed bronze page is logged at ERROR, appears in `failed`, and the remaining
   state-months still parse.
+- A hand-dropped `data/bronze/iex_state/DAM/2026-10/not_a_state.html` is logged at ERROR as an
+  unknown state slug, appears in `failed`, writes no parquet, and the other 105 state-months still
+  parse (exit 1).
 
 ## Task 3 — CLI and just targets
 
@@ -282,8 +291,8 @@ python -m parse.iex_state [start] [end] [--refresh] [--dry-run]
 justfile additions (existing targets unchanged):
 
 ```
-iex-state-parse:
-    uv run --directory src python -m parse.iex_state
+iex-state-parse start="" end="":
+    uv run --directory src python -m parse.iex_state {{start}} {{end}}
 
 iex-state-parse-backfill start="2026-08-01" end="2026-10-31":
     uv run --directory src python -m parse.iex_state {{start}} {{end}}
@@ -349,10 +358,15 @@ Human reviewer criterion:
 - Zero-row payloads write no parquet and are not failures; any previously written parquet for that
   state-month is removed.
 - Ranges are rounded out to whole months, matching ingest; missing bronze is a WARNING, not a failure.
-- Failures are per-file and non-blocking: unreadable payload or schema deviation → ERROR log, no
-  parquet, keep going, exit 1 at the end.
+- Failures are per-file and non-blocking: unreadable payload, schema deviation, or an unknown state
+  slug → ERROR log, no parquet, keep going, exit 1 at the end.
+- A live bronze slug missing from `STATE_BY_SLUG` (a stray or hand-dropped `.html`) is a per-file
+  failure, never a `KeyError` that aborts the range.
 - `--refresh` and `--dry-run` mirror the ingest/parse CLI semantics; dates default to `2026-08-01`
   and today in IST.
+- `iex-state-parse` takes optional `start`/`end` (both default to empty, so the placeholders vanish and
+  Python's defaults apply). The usage-error criterion then reaches argparse instead of `just` treating
+  the arguments as recipe names.
 - File writes are atomic (`.tmp` + `os.replace`); parquet metadata is written in the same call.
 
 ## Prerequisites
