@@ -68,3 +68,52 @@ seeds:
         description: >
           Rationale. Required (non-empty) for every row with a `combination_group`; may be
           empty for plain one-to-one names.
+
+models:
+  - name: silver_iex_dam
+    description: >
+      IEX day-ahead market, one row per 15-minute delivery period. Derivation only: the
+      interval timestamps are built from `delivery_date` + `time_period`, every MW measure is
+      converted to MWh over the 15-minute period, and `congestion` becomes a boolean. No
+      filtering, no aggregation.
+    columns:
+      - name: delivery_date
+        description: Delivery date in IST (passthrough).
+        data_tests: [not_null]
+      - name: time_period
+        description: >
+          Canonical `HH:MM-HH:MM` string with the source's spaces removed. The final period of
+          the day keeps the literal `24:00` end.
+        data_tests: [not_null]
+      - name: interval_start_ist
+        description: >
+          Naive IST wall clock: `delivery_date` + start of `time_period`. Never carries a zone
+          or offset in the type.
+        data_tests:
+          - not_null
+          - unique
+      - name: interval_end_ist
+        description: >
+          `interval_start_ist + 15 minutes`. Always derived this way, because the source's
+          `24:00` end cannot be parsed as a time.
+        data_tests: [not_null]
+      - name: purchase_bid_mwh
+        description: Purchase bid in MWh (`purchase_bid` MW x 0.25).
+      - name: sell_bid_mwh
+        description: Sell bid in MWh (`sell_bid` MW x 0.25).
+      - name: mcv_mwh
+        description: Market clearing volume in MWh (`mcv` MW x 0.25).
+        data_tests: [not_null]
+      - name: final_scheduled_volume_mwh
+        description: Final scheduled volume in MWh (`final_scheduled_volume` MW x 0.25).
+      - name: mcp_rs_mwh
+        description: Market clearing price in Rs/MWh (passthrough).
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: is_congested
+        description: TRUE when the source `congestion` is `YES`.
+      - name: source_file
+        description: Bronze file the row was parsed from.

@@ -263,9 +263,9 @@ SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed (rev 1, rev 2) | | |
-| 1 | State alias seed + seed tests | | |
-| 2 | `silver_iex_dam` | | |
+| 0 | Spec reviewed and committed (rev 1, rev 2) | `42c6e94` (rev 1), `f944185` (rev 2) | Done |
+| 1 | State alias seed + seed tests | `f944185` | Done |
+| 2 | `silver_iex_dam` | | Done, awaiting commit |
 | 3 | `silver_iex_state_dam` | | |
 | 4 | `silver_grid_state` | | |
 | 5 | `silver_grid_zonal` | | |
@@ -354,6 +354,7 @@ Reviewer criterion:
 ## Decisions taken
 
 - Naive IST `TIMESTAMP` columns named `*_ist`; no `TIMESTAMPTZ`, no +05:30 offset stored.
+- `interval_start_ist` is built with integer minute arithmetic (`delivery_date::timestamp + to_minutes(hh*60+mm)`), because DuckDB does not bind `TIMESTAMP + TIME` (only `DATE + TIME`), and this DuckDB build has no `str_split_part`.
 - All energy/volume measures renamed to `*_mwh`; raw `_mu`/`_mw` names live only in staging. Bids are converted too (`purchase_bid_mwh`, `sell_bid_mwh`).
 - State canonicalisation adds a label and attributes; **no row merging or aggregation**.
 - Canonicalisation groups are documented in this spec and in the seed: `goa`, `dnhdd`, `jandk`.
