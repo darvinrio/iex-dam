@@ -1,12 +1,13 @@
 # dbt Silver Layer
 
-**Spec revision: 1**
+**Spec revision: 2**
 
 ## Spec revisions
 
 | Rev | Date | Change |
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec: four conformed silver views, state-alias seed, canonical IST interval timestamps, unit normalisation, gap/coverage/uniqueness tests. The grid `2026-10-06` hole is deliberately left unfilled so the date-gap test has a known failing case. |
+| 2 | 2026-11-30 | Corrected Task 1 reviewer counts (`distinct raw_state` is 53, not 80 — 27 names are byte-identical across the two sources; `is_state` is 68, not 66 — `iex_state` has 35 state/UT rows that collapse to 33 canonical labels). Reviewer commands now use the raw `SILVER_ROOT=… uv run --directory dbt dbt …` form because `just` does not forward trailing `--exclude`/`--select` args. Seed types pinned via `+column_types`. `assert_state_alias_coverage` also asserts seed `grid_region` agrees with staging `region`. Added a Task/Commit/Status table. |
 
 ## Overall task
 
@@ -71,7 +72,7 @@ Scope ends at all silver tests green **except** the deliberate date-gap failure 
 
 ```
 dbt/
-  dbt_project.yml                 # add silver: +materialized: view
+  dbt_project.yml                 # add silver: +materialized: view; pin seed column types
   seeds/
     state_aliases.csv             # (source, raw_state) -> canonical + attributes
   models/
@@ -121,7 +122,7 @@ One row per `(source, raw_state)`; 35 `iex_state` rows + 45 `grid_state` rows = 
 | `state_canonical` | Single standard label |
 | `combination_group` | `goa`, `dnhdd`, `jandk`, or empty |
 | `entity_kind` | `state`, `union_territory`, `private_genco`, `central_sector`, `bulk_consumer`, `railways` |
-| `is_state` | TRUE for states + UTs (33 per source), FALSE for non-state entities |
+| `is_state` | TRUE for states + UTs — all 35 `iex_state` rows (they collapse to 33 canonical labels) and the 33 `grid_state` state/UT rows; FALSE for the 12 grid non-state entities |
 | `grid_region` | `ER` / `NER` / `NR` / `SR` / `WR` |
 | `notes` | Free text; must explain every non-empty `combination_group` |
 
@@ -239,31 +240,50 @@ Grain: `(grid_region, delivery_date)` unique. `TOTAL` stays.
 | `silver_grid_state` | unique_combination `(state_raw, delivery_date)`; not_null `state_canonical`, `is_state`, `grid_region`, `energy_met_mwh`; `dbt_utils.expression_is_true` `energy_met_mwh >= 0`, `energy_shortage_mwh >= 0`, `max_demand_shortage_mw >= 0` (not `od_ud_mwh` — it is signed) |
 | `silver_grid_zonal` | unique_combination `(grid_region, delivery_date)`; not_null `demand_met_mw`, `energy_met_mwh`; `expression_is_true` energy/generation >= 0 where not null |
 
+`state_aliases.is_state` is pinned to `boolean` with `+column_types` in `dbt_project.yml`, so the column contract does not depend on CSV type inference.
+
 ### Singular tests (`dbt/tests/`)
 
 1. **`assert_no_missing_dates`** (error) — per model, generate a daily spine from `min(delivery_date)` to `max(delivery_date)` and anti-join present dates. Returns `source` + missing `delivery_date`. No allowlist. **This test is expected to fail.**
 2. **`assert_no_period_gaps`** (error) — `silver_iex_dam`: each delivery date x 96 15-minute starts, anti-join actual; `silver_iex_state_dam`: same per `state_raw x delivery_date`.
 3. **`assert_complete_state_coverage`** (error) — per date: grid_state must have 33 `is_state` rows; iex_state must have 33 distinct canonical states; grid_zonal must have exactly the five non-TOTAL regions plus TOTAL.
-4. **`assert_state_alias_coverage`** (error) — every `state_raw` in staging appears in `state_aliases`, and every seed row is used by its declared source (no dead aliases).
+4. **`assert_state_alias_coverage`** (error) — three branches: every `state_raw` in staging appears in `state_aliases`; every seed row is used by its declared source (no dead aliases); and for every `grid_state` row the seed's `grid_region` equals the staging `region`, so a typo in the seed cannot silently move an entity between regions.
 5. **`assert_row_count_parity`** (error) — staging vs silver row counts equal for all four models (silver must not silently drop rows).
 6. **`assert_grid_region_reconciliation`** (`severity: warn`) — per date x region, `abs(sum(grid_state.energy_met_mwh) - grid_zonal.energy_met_mwh) / zonal <= 5 %`, excluding `TOTAL`.
 
 ## TODO list
 
-Each task ends in a query the reviewer can run against `data/silver_gold/iex.duckdb` from the repo root after `just dbt-build --exclude assert_no_missing_dates` (except Task 6, where the gap test must fail). Only the human commits.
+Reviewer queries run against `data/silver_gold/iex.duckdb` from the repo root with the `duckdb` CLI. Builds use the raw command, not `just`:
+
+```
+SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir . [--select …] [--exclude …]
+```
+
+`just dbt-build --exclude …` does **not** work: `just` treats the trailing flag as a second recipe and exits with `justfile does not contain recipe '--exclude'` before running anything.
+
+| # | Task | Commit | Status |
+|---|---|---|---|
+| 0 | Spec reviewed and committed (rev 1, rev 2) | | |
+| 1 | State alias seed + seed tests | | |
+| 2 | `silver_iex_dam` | | |
+| 3 | `silver_iex_state_dam` | | |
+| 4 | `silver_grid_state` | | |
+| 5 | `silver_grid_zonal` | | |
+| 6 | Singular quality tests | | |
+| 7 | Docs and final state | | |
 
 ### Task 1 — State alias seed + seed tests
 
-Ships `dbt/seeds/state_aliases.csv`, `dbt/models/silver/_silver.yml` (seed tests only).
+Ships `dbt/seeds/state_aliases.csv`, `dbt/models/silver/_silver.yml` (seed tests only), and the `seeds: transform: state_aliases: +column_types` block in `dbt_project.yml`. No silver models yet.
 
 Reviewer criterion:
 
-- `select count(*), count(distinct raw_state) from state_aliases` -> **80 | 80**.
-- `select count(*) from state_aliases where is_state` -> **66** (33 per source).
-- `select source, count(*) from state_aliases group by 1` -> `iex_state 35`, `grid_state 45`.
+- `select count(*), count(distinct raw_state) from state_aliases` -> **80 | 53** (27 raw names are byte-identical across the two sources, so they appear twice).
+- `select source, count(*), count(*) filter (where is_state) from state_aliases group by 1` -> `iex_state 35 | 35`, `grid_state 45 | 33`; total `is_state` -> **68**.
 - `select combination_group, count(*) from state_aliases where combination_group <> '' group by 1` -> `goa 3`, `dnhdd 3`, `jandk 2`.
-- `select raw_state, state_canonical from state_aliases where raw_state <> state_canonical` shows exactly the variant list above.
-- `just dbt-build --exclude assert_no_missing_dates --select state_aliases` passes.
+- `select raw_state, state_canonical from state_aliases where raw_state <> state_canonical` shows the variant list above minus `J&K` (**12** rows; `J&K -> J&K` is an identity map).
+- `select distinct entity_kind from state_aliases order by 1` -> all six kinds; `select distinct grid_region` -> `ER, NER, NR, SR, WR`.
+- `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir . --select state_aliases` passes.
 
 ### Task 2 — `silver_iex_dam`
 
@@ -313,11 +333,12 @@ Ships all six tests and wires them into `dbt build`.
 
 Reviewer criterion:
 
-- `just dbt-build` exits **non-zero** with exactly one failing test, `assert_no_missing_dates`, returning exactly two rows: `grid_state | 2026-10-06` and `grid_zonal | 2026-10-06`.
-- `just dbt-build --exclude assert_no_missing_dates` exits **0**; the other five singular tests and all generic tests PASS.
-- `just dbt-test --exclude assert_no_missing_dates` standalone exits 0.
+- `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .` exits **non-zero** with exactly one failing test, `assert_no_missing_dates`, returning exactly two rows: `grid_state | 2026-10-06` and `grid_zonal | 2026-10-06`.
+- The same command with `--exclude assert_no_missing_dates` exits **0**; the other five singular tests and all generic tests PASS.
+- `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt test --profiles-dir . --exclude assert_no_missing_dates` standalone exits 0.
 - Deliberately filtering one extra date out of a scratch copy makes `assert_no_missing_dates` return that date too.
-- Deleting the `HP` seed row makes `silver_grid_state.state_canonical` not-null and `assert_state_alias_coverage` fail.
+- Deleting the `HP` seed row makes `silver_grid_state.state_canonical` not-null fail and `assert_state_alias_coverage` fail.
+- Editing `HP`'s `grid_region` in the seed to `SR` makes `assert_state_alias_coverage` fail on region parity.
 - `assert_grid_region_reconciliation` is warn-level, so a marginal mismatch does not block the build.
 
 ### Task 7 — Docs and final state
@@ -326,9 +347,9 @@ Reviewer criterion:
 
 Reviewer criterion:
 
-- `just dbt-docs` writes `dbt/target/catalog.json`; `silver_*` appears with the documented columns.
-- `just dbt-build --exclude assert_no_missing_dates` is green from a clean `data/silver_gold/iex.duckdb` and is idempotent.
-- The full `just dbt-build` still fails on exactly `2026-10-06` for the two grid sources — the deliberate proof that the gap test works.
+- `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt docs generate --profiles-dir .` writes `dbt/target/catalog.json`; `silver_*` appears with the documented columns.
+- The `--exclude assert_no_missing_dates` build is green from a clean `data/silver_gold/iex.duckdb` and is idempotent.
+- The full build still fails on exactly `2026-10-06` for the two grid sources — the deliberate proof that the gap test works.
 
 ## Decisions taken
 
@@ -341,6 +362,9 @@ Reviewer criterion:
 - `grid_state`/`grid_zonal` keep daily grain and `delivery_date`; no synthetic daily timestamp.
 - `iex_state_dam.month` dropped as derived.
 - Reconciliation is a warn-level test because NLDC region assignment legitimately differs from the state-sum by up to ~2.3 %.
+- `state_aliases.is_state` is pinned with `+column_types` rather than relying on CSV type inference.
+- `assert_state_alias_coverage` also checks seed `grid_region` == staging `region` for `grid_state`, so the seed cannot silently reassign a region.
+- The `justfile` is left unchanged; reviewer builds use the raw `uv run --directory dbt dbt …` form because `just` does not forward trailing flags.
 
 ## Deferred / for review
 

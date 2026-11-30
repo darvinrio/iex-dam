@@ -1,0 +1,70 @@
+version: 2
+
+seeds:
+  - name: state_aliases
+    description: >
+      Hand-maintained state / entity dimension. One row per `(source, raw_state)`: 35 IEX
+      DSM bid areas and 45 GRID-INDIA entities. The row is the join key for silver; the
+      canonicalisation groups (`goa`, `dnhdd`, `jandk`) are documented in `spec/009-dbt-silver.md`
+      and explained per row in `notes`. No rows are merged: silver keeps the source grain and
+      only adds `state_canonical` plus attributes.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [source, raw_state]
+    columns:
+      - name: source
+        description: Which staging tree the raw name comes from (`iex_state` or `grid_state`).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['iex_state', 'grid_state']
+      - name: raw_state
+        description: >
+          Verbatim source string. This is the join key, so it must never be normalised.
+        data_tests: [not_null]
+      - name: state_canonical
+        description: >
+          Single analysis label. Official full names, with the explicit exceptions `DNHDD`,
+          `J&K` and `RIL Jamnagar`. Repeated across combination groups: `Goa (South)` and
+          `Goa (West)` both map to `Goa`.
+        data_tests: [not_null]
+      - name: combination_group
+        description: >
+          Non-empty only for the deliberate multi-row combinations: `goa`, `dnhdd`, `jandk`.
+          Every non-empty group is explained in `notes` and in the spec.
+      - name: entity_kind
+        description: >
+          `state` / `union_territory` for the state universe; `private_genco`,
+          `central_sector`, `bulk_consumer`, `railways` for GRID non-state entities.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - state
+                  - union_territory
+                  - private_genco
+                  - central_sector
+                  - bulk_consumer
+                  - railways
+      - name: is_state
+        description: >
+          TRUE for states and union territories only. 33 GRID entities per date, and all 35
+          IEX rows (which collapse to 33 canonical labels). Type pinned to BOOLEAN via
+          `+column_types` in `dbt_project.yml`.
+        data_tests: [not_null]
+      - name: grid_region
+        description: >
+          Grid region of the entity, used as the canonical region attribute everywhere.
+          `grid_state.region` is replaced by this column in silver.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ER', 'NER', 'NR', 'SR', 'WR']
+      - name: notes
+        description: >
+          Rationale. Required (non-empty) for every row with a `combination_group`; may be
+          empty for plain one-to-one names.
