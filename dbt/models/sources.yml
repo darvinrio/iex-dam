@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: silver
+    description: >
+      Silver parquet trees written by the parse CLIs (specs 004-007), read in place
+      through DuckDB's read_parquet glob. `silver_root` is the absolute path to
+      data/silver, injected from SILVER_ROOT by the just recipes so the persisted
+      views work from any working directory.
+    tables:
+      - name: iex_dam
+        description: IEX day-ahead market clearing, one row per delivery date and 15-minute period.
+        config:
+          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/iex/*/*.parquet', union_by_name=true)"

@@ -1,0 +1,15 @@
+[project]
+name = "transform"
+version = "1.0.0"
+description = "dbt models over the silver parquet layer (staging, later silver/gold)"
+requires-python = ">=3.12"
+dependencies = [
+    "dbt-duckdb~=1.11",
+    # Pinned to the duckdb CLI's storage format (68). The adapter only asks for
+    # duckdb>=1.0, and 2.x writes format 69, which the CLI cannot open.
+    "duckdb==1.5.5",
+]
+
+# Scripts project, not an installable package: nothing gets installed into the venv.
+[tool.uv]
+package = false
