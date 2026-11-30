@@ -28,7 +28,13 @@ canonical as (
         s.drawal_schedule_mu,
         s.od_ud_mu,
         s.energy_shortage_mu,
-        s.source_file
+        s.source_file,
+        s.published_ist,
+        s.published_source,
+        s.revision,
+        s.first_ingested_at,
+        s.last_ingested_at,
+        s.sha256
     from src as s
     -- Left join on purpose: a missing seed row must surface as a NULL
     -- state_canonical and fail the not_null test, never silently drop rows.
@@ -51,5 +57,15 @@ select
     -- Signed on purpose: over-drawal is negative and is legitimate data.
     od_ud_mu * 1000                       as od_ud_mwh,
     energy_shortage_mu * 1000             as energy_shortage_mwh,
-    source_file
+    source_file,
+    published_ist,
+    published_source,
+    revision,
+    first_ingested_at,
+    last_ingested_at,
+    sha256,
+    -- Convenience for non-as-of consumers only: the highest revision of this
+    -- entity on this date. Gold must select by published_ist, never by this flag.
+    revision = max(revision) over (partition by delivery_date, state_raw)
+                                          as is_latest_revision
 from canonical

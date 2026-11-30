@@ -81,6 +81,9 @@ models:
           arguments:
             timestamp_column: interval_start_ist
             gap_seconds: 900
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [interval_start_ist, revision]
       - dbt_utils.equal_rowcount:
           arguments:
             compare_model: "{{ ref('stg_iex_dam') }}"
@@ -99,7 +102,6 @@ models:
           or offset in the type.
         data_tests:
           - not_null
-          - unique
       - name: interval_end_ist
         description: >
           `interval_start_ist + 15 minutes`. Always derived this way, because the source's
@@ -123,8 +125,35 @@ models:
                 min_value: 0
       - name: is_congested
         description: TRUE when the source `congestion` is `YES`.
+      - name: published_ist
+        description: >
+          Naive IST instant at which this revision became available. The only column a
+          downstream as-of join may use.
+        data_tests: [not_null]
+      - name: published_source
+        description: How `published_ist` was derived — `catalogue`, `observed` or `assumed`.
+        data_tests: [not_null]
+      - name: revision
+        description: 1-based dense rank of distinct content shas within the delivery date.
+        data_tests: [not_null]
+      - name: first_ingested_at
+        description: Naive IST timestamp of the earliest observation of these bytes.
+        data_tests: [not_null]
+      - name: last_ingested_at
+        description: >
+          Naive IST timestamp of the latest confirmation of these bytes. Audit only: it can move
+          without a new revision.
+        data_tests: [not_null]
+      - name: sha256
+        description: Content hash identifying the immutable source file.
+        data_tests: [not_null]
+      - name: is_latest_revision
+        description: >
+          TRUE for the highest stored revision of this delivery date. Convenience for non-as-of
+          consumers only; gold selects by `published_ist`.
+        data_tests: [not_null]
       - name: source_file
-        description: Bronze file the row was parsed from.
+        description: Revision file the row was parsed from.
 
   - name: silver_iex_state_dam
     description: >
@@ -137,7 +166,7 @@ models:
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
-            combination_of_columns: [state_raw, interval_start_ist]
+            combination_of_columns: [state_raw, interval_start_ist, revision]
       - no_gaps:
           arguments:
             timestamp_column: interval_start_ist
@@ -145,7 +174,7 @@ models:
             partition_columns: [state_raw]
       - distinct_per_group_between:
           arguments:
-            group_by_columns: [delivery_date]
+            group_by_columns: [delivery_date, revision]
             column_name: state_canonical
             min_count: 33
             max_count: 33
@@ -203,8 +232,35 @@ models:
           - dbt_utils.accepted_range:
               arguments:
                 min_value: 0
+      - name: published_ist
+        description: >
+          Naive IST synthetic publish instant (`delivery_date - 1 day, 13:00`). The only column a
+          downstream as-of join may use.
+        data_tests: [not_null]
+      - name: published_source
+        description: How `published_ist` was derived — always `assumed` for the state pages.
+        data_tests: [not_null]
+      - name: revision
+        description: 1-based dense rank of the state-month page revisions.
+        data_tests: [not_null]
+      - name: first_ingested_at
+        description: Naive IST timestamp of the earliest observation of these bytes.
+        data_tests: [not_null]
+      - name: last_ingested_at
+        description: >
+          Naive IST timestamp of the latest confirmation of these bytes. Audit only: it can move
+          without a new revision.
+        data_tests: [not_null]
+      - name: sha256
+        description: Content hash identifying the immutable source page file.
+        data_tests: [not_null]
+      - name: is_latest_revision
+        description: >
+          TRUE for the highest page revision that reported this state on this delivery date.
+          Convenience for non-as-of consumers only; gold selects by `published_ist`.
+        data_tests: [not_null]
       - name: source_file
-        description: Bronze file the row was parsed from.
+        description: Revision file the row was parsed from.
 
   - name: silver_grid_state
     description: >
@@ -216,7 +272,7 @@ models:
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
-            combination_of_columns: [state_raw, delivery_date]
+            combination_of_columns: [state_raw, delivery_date, revision]
       - no_gaps:
           config:
             tags: [gap]
@@ -225,7 +281,7 @@ models:
             gap_seconds: 86400
       - rows_per_group_between:
           arguments:
-            group_by_columns: [delivery_date]
+            group_by_columns: [delivery_date, revision]
             min_rows: 33
             max_rows: 33
             row_condition: "is_state"
@@ -288,8 +344,35 @@ models:
           - dbt_utils.expression_is_true:
               arguments:
                 expression: ">= 0"
+      - name: published_ist
+        description: >
+          Naive IST instant of the catalogue `ModifiedOn` for this revision. The only column a
+          downstream as-of join may use.
+        data_tests: [not_null]
+      - name: published_source
+        description: How `published_ist` was derived — always `catalogue` for GRID.
+        data_tests: [not_null]
+      - name: revision
+        description: 1-based dense rank of distinct content shas within the delivery date.
+        data_tests: [not_null]
+      - name: first_ingested_at
+        description: Naive IST timestamp of the earliest observation of these bytes.
+        data_tests: [not_null]
+      - name: last_ingested_at
+        description: >
+          Naive IST timestamp of the latest confirmation of these bytes. Audit only: it can move
+          without a new revision.
+        data_tests: [not_null]
+      - name: sha256
+        description: Content hash identifying the immutable source file.
+        data_tests: [not_null]
+      - name: is_latest_revision
+        description: >
+          TRUE for the highest stored revision of this entity on this delivery date. Convenience
+          for non-as-of consumers only; gold selects by `published_ist`.
+        data_tests: [not_null]
       - name: source_file
-        description: Bronze file the row was parsed from.
+        description: Revision file the row was parsed from.
 
   - name: silver_grid_zonal
     description: >
@@ -300,7 +383,7 @@ models:
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
-            combination_of_columns: [grid_region, delivery_date]
+            combination_of_columns: [grid_region, delivery_date, revision]
       - no_gaps:
           config:
             tags: [gap]
@@ -309,13 +392,13 @@ models:
             gap_seconds: 86400
       - rows_per_group_between:
           arguments:
-            group_by_columns: [delivery_date]
+            group_by_columns: [delivery_date, revision]
             min_rows: 5
             max_rows: 5
             row_condition: "not is_total"
       - rows_per_group_between:
           arguments:
-            group_by_columns: [delivery_date]
+            group_by_columns: [delivery_date, revision]
             min_rows: 1
             max_rows: 1
             row_condition: "is_total"
@@ -381,5 +464,32 @@ models:
           - dbt_utils.expression_is_true:
               arguments:
                 expression: ">= 0"
+      - name: published_ist
+        description: >
+          Naive IST instant of the catalogue `ModifiedOn` for this revision. The only column a
+          downstream as-of join may use.
+        data_tests: [not_null]
+      - name: published_source
+        description: How `published_ist` was derived — always `catalogue` for GRID.
+        data_tests: [not_null]
+      - name: revision
+        description: 1-based dense rank of distinct content shas within the delivery date.
+        data_tests: [not_null]
+      - name: first_ingested_at
+        description: Naive IST timestamp of the earliest observation of these bytes.
+        data_tests: [not_null]
+      - name: last_ingested_at
+        description: >
+          Naive IST timestamp of the latest confirmation of these bytes. Audit only: it can move
+          without a new revision.
+        data_tests: [not_null]
+      - name: sha256
+        description: Content hash identifying the immutable source file.
+        data_tests: [not_null]
+      - name: is_latest_revision
+        description: >
+          TRUE for the highest stored revision of this region on this delivery date. Convenience
+          for non-as-of consumers only; gold selects by `published_ist`.
+        data_tests: [not_null]
       - name: source_file
-        description: Bronze file the row was parsed from.
+        description: Revision file the row was parsed from.

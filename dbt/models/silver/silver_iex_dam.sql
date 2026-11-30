@@ -15,7 +15,13 @@ canonical as (
         final_scheduled_volume,
         mcp,
         congestion,
-        source_file
+        source_file,
+        published_ist,
+        published_source,
+        revision,
+        first_ingested_at,
+        last_ingested_at,
+        sha256
     from src
 ),
 
@@ -41,5 +47,15 @@ select
     final_scheduled_volume * 0.25          as final_scheduled_volume_mwh,
     mcp                                    as mcp_rs_mwh,
     congestion = 'YES'                     as is_congested,
-    source_file
+    source_file,
+    published_ist,
+    published_source,
+    revision,
+    first_ingested_at,
+    last_ingested_at,
+    sha256,
+    -- Convenience for non-as-of consumers only: the highest revision stored for
+    -- this delivery date. Gold must select by published_ist, never by this flag.
+    revision = max(revision) over (partition by delivery_date)
+                                          as is_latest_revision
 from stamped

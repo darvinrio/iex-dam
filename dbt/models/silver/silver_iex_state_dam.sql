@@ -29,7 +29,13 @@ canonical as (
         s.cleared_buy_mw,
         s.cleared_sell_mw,
         s.price_rs_mwh,
-        s.source_file
+        s.source_file,
+        s.published_ist,
+        s.published_source,
+        s.revision,
+        s.first_ingested_at,
+        s.last_ingested_at,
+        s.sha256
     from src as s
     -- Left join on purpose: a missing seed row must surface as a NULL
     -- state_canonical and fail the not_null test, never silently drop rows.
@@ -62,5 +68,16 @@ select
     cleared_buy_mw * 0.25                 as cleared_buy_mwh,
     cleared_sell_mw * 0.25                as cleared_sell_mwh,
     price_rs_mwh,
-    source_file
+    source_file,
+    published_ist,
+    published_source,
+    revision,
+    first_ingested_at,
+    last_ingested_at,
+    sha256,
+    -- Convenience for non-as-of consumers only. Revisions are page-level in this
+    -- tree, so the flag is computed per state on a date: the highest page
+    -- revision that reported this state. Gold must select by published_ist.
+    revision = max(revision) over (partition by delivery_date, state_raw)
+                                          as is_latest_revision
 from stamped

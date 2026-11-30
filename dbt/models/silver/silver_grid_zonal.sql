@@ -19,5 +19,15 @@ select
     coalesce(wind_gen_mu, 0) * 1000       as wind_gen_mwh,
     solar_gen_mu * 1000                   as solar_gen_mwh,
     energy_shortage_mu * 1000             as energy_shortage_mwh,
-    source_file
+    source_file,
+    published_ist,
+    published_source,
+    revision,
+    first_ingested_at,
+    last_ingested_at,
+    sha256,
+    -- Convenience for non-as-of consumers only: the highest revision of this
+    -- region on this date. Gold must select by published_ist, never by this flag.
+    revision = max(revision) over (partition by delivery_date, grid_region)
+                                          as is_latest_revision
 from src
