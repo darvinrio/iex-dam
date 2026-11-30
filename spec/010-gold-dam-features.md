@@ -1,12 +1,17 @@
 # Gold DAM Feature Table
 
-**Spec revision: 1**
+> **VOID.** This spec is void as of 2026-11-30 and is kept for reference only. It is superseded by
+> `011-revision-provenance-plumbing.md`; `gold_dam_features` is re-specified in a follow-up spec
+> after 011 lands. Do not implement from this document.
+
+**Spec revision: 2**
 
 ## Spec revisions
 
 | Rev | Date | Change |
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec: publish timestamp plumbed from the GRID manifest through parse into silver (state + zonal for symmetry), one `gold_dam_features` table at `(state_canonical, delivery_date, time_period)` with state-wise DAM D-1/D-2 lags, state GRID D-2 daily features broadcast over the 96 periods, and an explicit D-1 12:00 IST as-of rule with a late-arrival column and `is_complete`. |
+| 2 | 2026-11-30 | **Void.** Superseded by `011-revision-provenance-plumbing.md`. The GRID join must become "newest revision with `published_ist <= D-1 12:00`" rather than "latest manifest row", so this spec is not implemented as written. |
 
 ## Overall task
 
