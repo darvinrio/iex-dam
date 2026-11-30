@@ -1,12 +1,13 @@
 # dbt Staging Layer (`dbt init`)
 
-**Spec revision: 1** — see [Spec revisions](#spec-revisions).
+**Spec revision: 2** — see [Spec revisions](#spec-revisions).
 
 ## Spec revisions
 
 | Rev | Date | Change |
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec: a uv-pinned `dbt-duckdb` project at `dbt/`, four external sources over the silver parquet trees, four typed staging views, staging tests and just targets. |
+| 2 | 2026-11-30 | Four corrections after verifying the spec against the data: (a) `grid_state` has **45** distinct states, not 39 — 39 is the *per-date* count; (b) `duckdb` must be pinned to `1.5.5` because `dbt-duckdb` allows `duckdb>=1.0` and 2.x writes storage format v69, which the installed CLI (v1.5.5) cannot open; (c) `silver_root` is resolved to an **absolute** path at build time via `env_var('SILVER_ROOT')`, because DuckDB freezes the glob text into the persisted view and relative paths break every query outside `dbt/`; (d) composite grain tests use `dbt_utils.unique_combination_of_columns`, since dbt-core ships only single-column `unique`. |
 
 ## Overall task
 
@@ -42,17 +43,24 @@ produce, minus the noise.
 - `data/` is local parquet; there is no server to connect to.
 - DuckDB reads parquet by glob with no load step, so dbt can expose the silver layer without a
   build-time copy. The DuckDB file only holds the dbt models (views + later, gold tables).
-- The adapter is `dbt-duckdb~=1.11` (dbt-core ~1.12, `duckdb>=1.0`), pinned in
-  `dbt/pyproject.toml` and run via `uv run --directory dbt`.
+- The adapter is `dbt-duckdb~=1.11` (dbt-core ~1.12), pinned in `dbt/pyproject.toml` and run via
+  `uv run --directory dbt`.
+- `duckdb` itself is pinned to `1.5.5` alongside the adapter. The adapter only requires
+  `duckdb>=1.0`, and PyPI now resolves **2.0.1**, which creates new database files in storage
+  format v2.0.0 (version 69). DuckDB < 2.0 cannot open those, so the installed CLI (v1.5.5,
+  storage 68) would fail with `Trying to read a database file with version number 69`. Pinning to
+  the CLI's version keeps `just dbt-build` and the reviewer queries on the same storage format.
 
 ## Target layout
 
 ```
 dbt/
-  pyproject.toml                      # dbt-duckdb~=1.11; package = false
+  pyproject.toml                      # dbt-duckdb~=1.11, duckdb==1.5.5; package = false
   dbt_project.yml                     # name/profile `transform`, vars.silver_root, staging = view
   profiles.yml                        # duckdb, ../data/silver_gold/iex.duckdb
   .gitignore                          # target/ dbt_packages/ logs/ *.duckdb
+  packages.yml                        # Task 4: dbt-labs/dbt_utils (composite grain tests)
+  package-lock.yml                    # Task 4: committed, pins dbt_utils
   models/
     sources.yml                       # source `silver`, 4 external tables
     staging/
@@ -64,8 +72,8 @@ dbt/
 justfile                              # dbt-deps / dbt-build / dbt-run / dbt-test / dbt-docs
 ```
 
-No `packages.yml` in this spec: nothing here needs `dbt_utils`. Add it when a model actually
-needs it (one integration at a time).
+No `packages.yml` until Task 4: Tasks 1–3 do not need `dbt_utils`. Task 4 adds it for the
+composite grain tests and nothing else (one integration at a time).
 
 ## Source contract
 
@@ -102,18 +110,29 @@ zero nulls; every candidate grain key above is unique.
 | Constant | Value |
 |---|---|
 | Adapter pin | `dbt-duckdb~=1.11` (`dbt/pyproject.toml`, `requires-python = ">=3.12"`) |
+| Engine pin | `duckdb==1.5.5` — matches the CLI's storage format (68); 2.x writes 69 |
 | Project / profile name | `transform` |
-| `vars.silver_root` | `../data/silver` |
-| DuckDB file | `../data/silver_gold/iex.duckdb` |
-| Run command | `uv run --directory dbt dbt <cmd> --profiles-dir .` |
+| `vars.silver_root` | `env_var('SILVER_ROOT')`, absolute, supplied by each just recipe |
+| DuckDB file | `../data/silver_gold/iex.duckdb` (relative: connect-time only) |
+| Run command | `SILVER_ROOT=<repo>/data/silver uv run --directory dbt dbt <cmd> --profiles-dir .` |
 | `union_by_name` | `true` on all four globs |
 | Materialization | staging = `view`; gold (later) = `table` |
 | Target schema | default (`main`); no `+schema` per layer |
 
-`uv run --directory dbt` sets the process cwd to `dbt/`, which is what makes both `../data/silver`
-(glob) and `../data/silver_gold/iex.duckdb` (profile) resolve. `--profiles-dir .` pins the profile
-to `dbt/profiles.yml` rather than `~/.dbt/profiles.yml` (which has a stale, duplicated `transform:`
-key from an earlier databricks experiment).
+`uv run --directory dbt` sets the process cwd to `dbt/`, which is what makes
+`../data/silver_gold/iex.duckdb` (profile, resolved at connect time) work. `--profiles-dir .` pins
+the profile to `dbt/profiles.yml` rather than `~/.dbt/profiles.yml` (which has a stale, duplicated
+`transform:` key from an earlier databricks experiment).
+
+`silver_root` must be **absolute**, because DuckDB persists the view text verbatim: a view built
+from `read_parquet('../data/silver/iex/*/*.parquet')` throws `IO Error: No files found that match
+the pattern` the moment the same `.duckdb` file is opened from any other directory (relative paths
+are resolved against the *query-time* cwd). That breaks the reviewer queries run from the repo root
+and the future Litestar backend. The profile's `path` is different: it is only used when dbt
+connects, so it can stay relative.
+
+`env_var('SILVER_ROOT')` deliberately has **no default**: a bare `uv run --directory dbt dbt build`
+then fails at parse time instead of silently baking a relative path into the views.
 
 ## Conventions applied
 
@@ -176,7 +195,7 @@ models:
     staging:
       +materialized: view
 vars:
-  silver_root: "../data/silver"
+  silver_root: "{{ env_var('SILVER_ROOT') }}"
 ```
 
 `dbt/profiles.yml`:
@@ -191,7 +210,8 @@ transform:
       threads: 4
 ```
 
-justfile (repo root — `data/` is gitignored, so the warehouse directory must be created each run):
+justfile (repo root — `data/` is gitignored, so the warehouse directory must be created each run;
+`SILVER_ROOT` uses `justfile_directory()` so the recipe does not depend on the invoking cwd):
 
 ```
 dbt-deps:
@@ -200,17 +220,17 @@ dbt-deps:
 
 dbt-build:
     mkdir -p data/silver_gold
-    uv run --directory dbt dbt build --profiles-dir .
+    SILVER_ROOT="{{justfile_directory()}}/data/silver" uv run --directory dbt dbt build --profiles-dir .
 
 dbt-run:
     mkdir -p data/silver_gold
-    uv run --directory dbt dbt run --profiles-dir .
+    SILVER_ROOT="{{justfile_directory()}}/data/silver" uv run --directory dbt dbt run --profiles-dir .
 
 dbt-test:
-    uv run --directory dbt dbt test --profiles-dir .
+    SILVER_ROOT="{{justfile_directory()}}/data/silver" uv run --directory dbt dbt test --profiles-dir .
 
 dbt-docs:
-    uv run --directory dbt dbt docs generate --profiles-dir .
+    SILVER_ROOT="{{justfile_directory()}}/data/silver" uv run --directory dbt dbt docs generate --profiles-dir .
 ```
 
 Human reviewer criterion:
@@ -218,11 +238,16 @@ Human reviewer criterion:
 - `just dbt-deps` creates `dbt/.venv` and `data/silver_gold/`; `uv run --directory dbt dbt --version
   --profiles-dir .` reports `dbt-duckdb` 1.11.x.
 - `just dbt-build` exits 0 and `data/silver_gold/iex.duckdb` exists.
-- `duckdb data/silver_gold/iex.duckdb -c "select count(*) from stg_iex_dam"` → **8 832**.
+- From the **repo root** (this is the check that proves the views are portable):
+  `duckdb data/silver_gold/iex.duckdb -c "select count(*) from stg_iex_dam"` → **8 832**.
+- `... -c "select sql from duckdb_views() where view_name='stg_iex_dam'"` shows an absolute
+  `/Users/darvin/Documents/iex/data/silver/iex/*/*.parquet`, not `../data/silver/...`.
 - `... -c "select count(distinct delivery_date), min(delivery_date), max(delivery_date) from
   stg_iex_dam"` → `92 | 2026-08-01 | 2026-10-31`.
 - `... -c "describe stg_iex_dam"` shows `delivery_date DATE`, `time_period VARCHAR`,
   `mcp DOUBLE`, `congestion VARCHAR`, no `date` column.
+- `cd dbt && uv run dbt parse --profiles-dir .` fails with a missing `SILVER_ROOT` — the env var is
+  load-bearing, not shadowed by a default.
 - Re-running `just dbt-build` is idempotent (same counts, exit 0).
 
 ## Task 2 — `stg_iex_state_dam`
@@ -257,7 +282,8 @@ Ships: `dbt/models/staging/stg_grid_state.sql`, `dbt/models/staging/stg_grid_zon
 Human reviewer criterion:
 
 - `select count(*), count(distinct delivery_date), count(distinct state) from stg_grid_state` →
-  **3 608 | 91 | 39**.
+  **3 608 | 91 | 45**. (45 distinct states across the whole tree; a single date carries 39–40, so
+  `39` was the per-date count, not the tree total.)
 - `select count(*), count(distinct delivery_date), count(distinct region) from stg_grid_zonal` →
   **546 | 91 | 6**.
 - `describe stg_grid_state` contains `withdrawal_schedule_mu DOUBLE` and no `drawal_schedule_mu`.
@@ -265,7 +291,20 @@ Human reviewer criterion:
 
 ## Task 4 — Staging tests and remaining just targets
 
-Ships: `dbt/models/staging/_staging.yml`, `dbt-test` / `dbt-docs` recipes.
+Ships: `dbt/packages.yml`, `dbt/package-lock.yml`, `dbt/models/staging/_staging.yml`, `dbt-test` /
+`dbt-docs` recipes, and `dbt deps` added to `dbt-deps`.
+
+`packages.yml`:
+
+```yaml
+packages:
+  - package: dbt-labs/dbt_utils
+    version: [">=1.4.1", "<2.0.0"]
+```
+
+(dbt_utils 1.4.1 declares `require-dbt-version: [">=1.3.0", "<3.0.0"]`, so it is valid on
+dbt-core 1.12.7. `dbt deps` writes `dbt_packages/` — gitignored — plus `package-lock.yml`, which is
+committed so the version is reproducible.)
 
 Tests per model — `not_null` on every dimension and measure, and a uniqueness test on the grain:
 
@@ -276,10 +315,26 @@ Tests per model — `not_null` on every dimension and measure, and a uniqueness 
 | `stg_grid_state` | `delivery_date` + `state` | both + `region`, `energy_met_mu` |
 | `stg_grid_zonal` | `delivery_date` + `region` | both + `demand_met_mw` |
 
+Composite grain keys need `dbt_utils.unique_combination_of_columns`: dbt-core/dbt-adapters ship
+only single-column `unique`, `not_null`, `accepted_values` and `relationships`. Shape:
+
+```yaml
+- name: stg_iex_dam
+  data_tests:
+    - dbt_utils.unique_combination_of_columns:
+        arguments:
+          combination_of_columns: [delivery_date, time_period]
+  columns:
+    - name: delivery_date
+      data_tests: [not_null]
+```
+
 No `relationships` tests: there is no shared dimension model yet (that is silver/gold).
 
 Human reviewer criterion:
 
+- `just dbt-deps` also runs `dbt deps` and writes `dbt/dbt_packages/dbt_utils` +
+  `dbt/package-lock.yml`.
 - `just dbt-build` exits 0 with `PASS` on every test (today: grain keys are unique and no measure
   is null in any tree, so nothing should fail).
 - `just dbt-test` runs standalone and exits 0.
@@ -307,13 +362,26 @@ Human reviewer criterion:
   tables land.
 - **`silver_gold/` naming.** `DIRECTORY.md` once described `data/silver_gold/` as the DuckDB home;
   the directory is new here. `data/` is gitignored, so it is created by the just recipes.
+- **Absolute paths inside the views.** `silver_root` is resolved at build time, so the `.duckdb`
+  file carries machine-specific paths and moving the checkout requires a `just dbt-build` to rewrite
+  the views. That is the right trade for a gitignored, local warehouse — relative paths would break
+  the backend, which opens the file from the repo root. If paths ever need to travel, the silver/gold
+  spec can revisit with a macro that rebases at query time.
+- **Pinned engine.** `duckdb==1.5.5` in `dbt/pyproject.toml` must move together with the `duckdb`
+  CLI used for reviewer queries. Upgrading one without the other reintroduces the storage-format
+  mismatch (v68 vs v69). Bump both, then rebuild the warehouse file.
 - **No `dbt build --full-refresh` target.** Everything is a view, so there is nothing to refresh
   yet.
 
 ## Decisions taken
 
 - Hand-written skeleton, no `dbt init` (broken global binary, existing directory, example models).
-- `dbt-duckdb` pinned via `dbt/pyproject.toml`, run with `uv run --directory dbt`.
+- `dbt-duckdb` pinned via `dbt/pyproject.toml`, run with `uv run --directory dbt`, with the engine
+  pinned to `duckdb==1.5.5` to match the CLI's storage format.
+- `silver_root` is passed as an absolute path through `env_var('SILVER_ROOT')` from the just
+  recipes, so the persisted views work from any cwd; the profile path stays relative.
+- Composite grain tests use `dbt_utils.unique_combination_of_columns` (dbt-core has no composite
+  `unique`), added in Task 4 with a committed `package-lock.yml`.
 - One source (`silver`) with four external tables resolved by `read_parquet(<glob>,
   union_by_name=true)`.
 - Staging = views that concat, `try_cast` measures to `DOUBLE`, and rename `drawal_schedule_mu`.
@@ -326,8 +394,10 @@ Human reviewer criterion:
 
 - `uv` on PATH (it is).
 - `just` on PATH (it is) — note `PAPERCUTS.md` has an older entry claiming `just` is not installed.
-- `duckdb` CLI for the reviewer queries (`/Users/darvin/.local/bin/duckdb`, v1.5.5).
-- First `just dbt-deps` needs network access to install `dbt-duckdb` from PyPI.
+- `duckdb` CLI for the reviewer queries (`/Users/darvin/.local/bin/duckdb`, v1.5.5). It must match
+  the pinned Python `duckdb==1.5.5`; both write storage format 68.
+- First `just dbt-deps` needs network access to install `dbt-duckdb` from PyPI; Task 4's
+  `dbt deps` needs network access to fetch `dbt_utils` from the dbt hub.
 
 ## TODO
 
@@ -336,7 +406,7 @@ previous one is reviewed and committed.
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed | — | pending |
+| 0 | Spec reviewed and committed (rev 1 `10743be`; rev 2 pending commit) | `10743be` | committed |
 | 1 | Skeleton + sources + `stg_iex_dam` | — | pending |
 | 2 | `stg_iex_state_dam` | — | pending |
 | 3 | `stg_grid_state` + `stg_grid_zonal` | — | pending |
