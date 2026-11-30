@@ -107,6 +107,21 @@ def observed_at(row: Mapping[str, Any]) -> datetime:
     return datetime.min
 
 
+def last_observed_at(row: Mapping[str, Any]) -> datetime:
+    """Latest confirmation a fetch event carries.
+
+    This is what a no-op refresh moves: ``first_ingested_at`` stays put, but
+    ``last_ingested_at`` becomes the refresh clock. Reading the first field
+    would make every refresh invisible downstream.
+    """
+    for field in ("last_ingested_at", "first_ingested_at"):
+        stamp = parse_ts(row.get(field))
+        if stamp is not None:
+            return stamp
+    return observed_at(row)
+
+
+
 def read_rows(path: Path) -> list[dict[str, Any]]:
     """Every readable row of a manifest, in file order.
 
@@ -174,7 +189,7 @@ def revisions(rows: list[dict[str, Any]]) -> list[Revision]:
                 published = (stamp, str(source))
 
         first = observed_at(ordered[0])
-        last = max(observed_at(event) for event in ordered)
+        last = max(last_observed_at(event) for event in ordered)
         merged.append(
             Revision(
                 sha256=sha,

@@ -60,7 +60,16 @@ BLOCK_ROWS = 9
 # Payload cells plus provenance, in parquet order.
 COLUMNS = ("delivery_date", "region", *METRICS, "source_file")
 
-PROVENANCE = ("delivery_date", "source_file")
+PROVENANCE = (
+    "delivery_date",
+    "source_file",
+    "published_ist",
+    "published_source",
+    "revision",
+    "first_ingested_at",
+    "last_ingested_at",
+    "sha256",
+)
 
 # Nine Utf8 columns and one Date.
 OUTPUT_SCHEMA = pl.Schema(
@@ -77,7 +86,7 @@ SOURCE_SHA_KEY = "source_sha256"
 SOURCE_PATH_KEY = "source_path"
 PARSED_AT_KEY = "parsed_at"
 
-# Silver mirrors the bronze tree: ``grid/zonal/YYYY-MM/YYYY-MM-DD.parquet``.
+# Silver mirrors the bronze revision tree: ``grid/zonal/YYYY-MM/YYYY-MM-DD/<rev>_<sha8>.parquet``.
 SILVER_SOURCE_DIR = SILVER_DIR / SOURCE / DATASET
 
 __all__ = [

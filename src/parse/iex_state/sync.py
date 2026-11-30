@@ -4,13 +4,17 @@ The feed's unit is a calendar month, so the range is rounded out to whole months
 exactly as ingest does: a request for ``2026-10-15…2026-10-16`` parses every
 October state-month, not two days' worth.
 
-Candidate state-months are exactly the live bronze files in those months
+Candidate state-months are exactly the stored bronze pages in those months
 (``ingest.iex_state.sync.existing_state_months``). Missing bronze is ingest's
 concern, not parse's, so it is never a failure here — but the state-months with
-no live bronze file are reported as a WARNING when a range run starts. Each
+no stored revision are reported as a WARNING when a range run starts. Each
 candidate is parsed independently: a failing state-month is recorded (including
 a stray file whose slug is not a known state) and does not stop the range, and a
-parquet whose stored bronze hash still matches is skipped.
+page revision whose parquet already matches its hash and observation time is
+skipped.
+
+A state-month can carry more than one stored page revision, so the counts below
+are revisions, not state-months.
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ from parse.iex_state.parse import parse_state_month, plan_state_month
 
 
 def _missing_state_months(start: date, end: date) -> list[tuple[str, str]]:
-    """Expected ``(month, state)`` pairs that have no live bronze file.
+    """Expected ``(month, state)`` pairs that have no stored bronze revision.
 
     ``existing_state_months`` is keyed by slug, so the expected form values are
     mapped through ``state_slug`` before the lookup.
@@ -50,13 +54,13 @@ def parse_range(
     refresh: bool = False,
     dry_run: bool = False,
 ) -> ParseReport:
-    """Parse every live bronze state-month in ``start…end`` (months rounded out).
+    """Parse every stored page revision of every state-month in ``start…end``.
 
-    State-months without a live bronze file are ignored and reported as a
-    WARNING. ``refresh`` ignores the stored hash and re-parses everything.
-    ``dry_run`` reports each state-month's outcome (``parse`` / ``up to date`` /
-    ``empty``) and writes nothing. A failed state-month is recorded in
-    ``failed`` and the run continues.
+    State-months without a stored revision are ignored and reported as a
+    WARNING. ``refresh`` ignores the stored hash/observation and re-parses
+    everything. ``dry_run`` reports each revision's outcome (``parse`` /
+    ``up to date`` / ``empty``) and writes nothing. A failed state-month is
+    recorded in ``failed`` and the run continues.
     """
     months = set(expected_months(start, end))
     candidates = sorted(
@@ -65,7 +69,7 @@ def parse_range(
     month_count = len(months)
     logger.info(
         f"{month_count} month{'s' if month_count != 1 else ''}, "
-        f"{len(candidates)} bronze files in range"
+        f"{len(candidates)} bronze state-months in range"
     )
 
     missing = _missing_state_months(start, end)
@@ -75,49 +79,56 @@ def parse_range(
             + ", ".join(f"{month} {state}" for month, state in missing)
         )
 
+    revisions = 0
     written = 0
     unchanged = 0
     empty = 0
     failed: list[Failure] = []
 
     for month, state in candidates:
+        label = f"{month} {state}"
+
         if dry_run:
             try:
-                status = plan_state_month(month, state, refresh=refresh).status
+                plans = plan_state_month(month, state, refresh=refresh)
             except ParseError as exc:
                 logger.error(str(exc))
                 failed.append(Failure(month=month, state=state, reason=str(exc)))
                 continue
-            if status == "unchanged":
-                unchanged += 1
-                logger.debug(f"{month} {state}: up to date")
-            elif status == "empty":
-                empty += 1
-                logger.info(f"{month} {state}: would be empty (0 rows)")
-            else:
-                written += 1
-                logger.info(f"{month} {state}: would parse")
+            for plan in plans:
+                revisions += 1
+                if plan.status == "unchanged":
+                    unchanged += 1
+                    logger.debug(f"{label} r{plan.revision.revision}: up to date")
+                elif plan.status == "empty":
+                    empty += 1
+                    logger.info(f"{label} r{plan.revision.revision}: would be empty")
+                else:
+                    written += 1
+                    logger.info(f"{label} r{plan.revision.revision}: would parse")
             continue
 
         try:
-            result = parse_state_month(month, state, refresh=refresh)
+            results = parse_state_month(month, state, refresh=refresh)
         except ParseError as exc:
             logger.error(str(exc))
             failed.append(Failure(month=month, state=state, reason=str(exc)))
             continue
 
-        if result.status == "written":
-            written += 1
-            logger.info(f"{month} {state}: written")
-        elif result.status == "unchanged":
-            unchanged += 1
-            logger.debug(f"{month} {state}: unchanged")
-        else:
-            empty += 1
-            logger.info(f"{month} {state}: empty")
+        for result in results:
+            revisions += 1
+            if result.status == "written":
+                written += 1
+                logger.info(f"{label} r{result.revision}: written {result.rows} rows")
+            elif result.status == "unchanged":
+                unchanged += 1
+                logger.debug(f"{label} r{result.revision}: unchanged")
+            else:
+                empty += 1
+                logger.info(f"{label} r{result.revision}: empty")
 
     return ParseReport(
-        files=len(candidates),
+        revisions=revisions,
         written=written,
         unchanged=unchanged,
         empty=empty,

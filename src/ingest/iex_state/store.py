@@ -62,14 +62,16 @@ def month_closed(month: str, today: date) -> bool:
 
 
 def month_end_instant(month: str) -> datetime:
-    """00:00 IST on the 1st of the following month.
+    """00:00 IST on the 1st of the following month, as a naive wall clock.
 
-    The earliest moment at which a fetch can be known to cover the whole month:
-    a fetch recorded before this instant may have missed its last days.
+    Naive because every manifest observation is stored naive (see
+    ``ingest.manifest``); mixing the two kinds raises on comparison. The
+    earliest moment at which a fetch can be known to cover the whole month is
+    this instant: a fetch recorded before it may have missed the last days.
     """
     start, _ = month_bounds(month)
     following = date(start.year + (start.month == 12), start.month % 12 + 1, 1)
-    return datetime.combine(following, time.min, tzinfo=ZoneInfo(TZ))
+    return datetime.combine(following, time.min)
 
 
 def revision_dir(month: str, state: str, segment: str = SEGMENT) -> Path:
@@ -169,7 +171,6 @@ def store_payload(
     raw: bytes,
     *,
     url: str,
-    today: date | None = None,
 ) -> StateMonthResult:
     """Store the fetched page as a revision of ``month``/``state``, deduped on sha.
 

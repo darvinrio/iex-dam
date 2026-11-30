@@ -197,7 +197,7 @@ def sync(
             logger.info(f"{month} {state}: missing")
             continue
         try:
-            result = ingest_state_month(month, state, today=today)
+            result = ingest_state_month(month, state)
         except (IngestError, ValueError) as exc:
             logger.error(f"{month} {state}: failed — {exc}")
             failed.append(Failure(month=month, state=state, reason=str(exc)))
