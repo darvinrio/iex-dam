@@ -9,6 +9,7 @@ dependencies = [
     "msgspec>=0.19",
     "polars>=1.19",
     "selectolax>=1.0.2",
+    "xlrd>=2.0.2",
 ]
 
 # This is a scripts project, not an installable package: `uv run --directory src

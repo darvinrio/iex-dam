@@ -8,6 +8,7 @@
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec: one parquet per bronze date under `silver/grid/state/`, header-anchored Section C extraction, verbatim text schema, constant state→region map, bronze-hash staleness via parquet metadata, non-blocking failures, CLI and just targets. |
 | 2 | 2026-11-30 | Corrected against a re-verification of all 91 live workbooks: 2026-10-27 is a 39-row file (not 40), the 39-row `Bulk Consumer_*` layout starts at 2026-09-29 (not 09-30) and 08-01's last row is `Tripura`; `STATE_REGION` is 44 normalized keys from 45 raw spellings; 2026-10-06 has no live bronze, so a range run legitimately logs one missing-date WARNING; the Task 1 hash check compares against the live bytes, not the manifest. |
+| 3 | 2026-11-30 | The workbook open is clamped to a broad exception tuple, not `XLRDError` alone: xlrd 2.x raises `IndexError` on a truncated OLE2 sector table and `TypeError` on zero bytes, and both must be non-blocking per-date failures rather than a crashed range. The temporary Task 1 `python -m parse.grid.state.parse DATE` entrypoint stays as written. |
 
 ## Overall task
 
@@ -276,8 +277,11 @@ Behaviour:
 2. `sha = content_hash(data)` from `ingest.grid.store`.
 3. Compare against the parquet's stored `source_sha256`; equal and not `refresh` → `unchanged`.
 4. Extract with `xlrd.open_workbook_xls(file_contents=data)`:
-   - `sheet_by_name("MOP_E")`; a missing sheet or an `XLRDError` (corrupt/not-OLE2) is a
-     `ParseError` with the date in the message.
+   - `sheet_by_name("MOP_E")`; a missing sheet or an unreadable workbook is a `ParseError`
+     with the date in the message. The open is wrapped in
+     `(XLRDError, IndexError, TypeError, struct.error, ValueError)`: xlrd 2.x raises
+     `XLRDError` for a non-OLE2/HTML file, but `IndexError` for a truncated OLE2 sector
+     table and `TypeError` for zero bytes, and all three must be per-date failures.
    - Find the header row where col 0 is `Region` and col 1 is `States`. Absent → `ParseError`.
    - Scan forward to the first row whose col 0 matches `^[A-Z]\.\s` (or end of sheet), then keep
      every row in that span whose col 1 (entity) is non-empty. This tolerates the 2026-09-29
@@ -449,7 +453,11 @@ Human reviewer criterion:
   `delivery_date: Date`, `source_file: String`. No numeric casting, no value validation.
 - `xlrd` (added to `src/pyproject.toml`) is the only reader: the file is OLE2 `.xls`, which
   polars/openpyxl cannot open and which `xlrd` 2.x supports. Workbook bytes are read once, hashed,
-  then passed to xlrd as `file_contents`.
+  then passed to xlrd as `file_contents`. The open is wrapped in a broad exception tuple because
+  xlrd surfaces different exception types per corruption mode (`IndexError` on a truncated sector
+  table, `TypeError` on zero bytes), and every one of them is a non-blocking per-date failure.
+- Staleness/structure is decided once in `plan_date(day)` (the `parse/iex_state` pattern), not
+  duplicated into a `_classify` helper, so a `--dry-run` and a real run cannot disagree.
 - Region comes from a constant state→region map (normalized key, verbatim payload spelling), not
   from the in-file label, because that label is mid-block and xlrd reports no merged cells.
 - An entity name missing from the map is a per-file failure (ERROR, no parquet, exit 1), not a
