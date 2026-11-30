@@ -1,6 +1,6 @@
 # dbt Silver Layer
 
-**Spec revision: 4**
+**Spec revision: 6**
 
 ## Spec revisions
 
@@ -10,6 +10,8 @@
 | 2 | 2026-11-30 | Corrected Task 1 reviewer counts (`distinct raw_state` is 53, not 80 — 27 names are byte-identical across the two sources; `is_state` is 68, not 66 — `iex_state` has 35 state/UT rows that collapse to 33 canonical labels). Reviewer commands now use the raw `SILVER_ROOT=… uv run --directory dbt dbt …` form because `just` does not forward trailing `--exclude`/`--select` args. Seed types pinned via `+column_types`. `assert_state_alias_coverage` also asserts seed `grid_region` agrees with staging `region`. Added a Task/Commit/Status table. |
 | 3 | 2026-11-30 | Corrected the Task 5 `TOTAL` parity criterion: a `> 1` MWh tolerance is impossible because GRID rounds the `TOTAL` row to whole MU (4 dates differ by 0.06–0.46 MU = 60–460 MWh). The check is now 0.05 % relative. Recorded Task 4's commit. |
 | 4 | 2026-11-30 | `silver_grid_zonal.wind_gen_mwh` is `coalesce(x, 0)`, not nullable. The source's own `TOTAL` equals `NR + SR + WR` to MU rounding on all but two dates (residual 0.40 / 0.44 MU), so ER/NER `-` already means zero wind. Keeps the ML feature column non-null. |
+| 5 | 2026-11-30 | Pinned the reconciliation population: `assert_grid_region_reconciliation` sums **all** `grid_state` entities (including the 12 non-state ones), because the zonal totals include their generation. Summing only `is_state` rows reaches 13.3 % relative and would make the warn test permanently noisy. Recorded Task 6's result. |
+| 6 | 2026-11-30 | Test architecture split: model-shaped invariants (date gaps, period gaps, row-count parity, per-date coverage counts) become **generic tests** attached per model in `_silver.yml` via four macros in `dbt/macros/generic/`; only the two cross-model invariants (seed coverage, region reconciliation) remain singular, and seed coverage splits per source. Consequences: the deliberate gap now fails **two** nodes (one row each), the green check becomes `--exclude tag:gap`, `dbt build` totals change, and the per-source alias test now gates its silver model. Task 6 was uncommitted, so the six singular files are replaced rather than reworked. |
 
 ## Overall task
 
@@ -25,10 +27,10 @@ Scope ends at all silver tests green **except** the deliberate date-gap failure 
 
 ## Deliberate failing gap
 
-`grid_state` and `grid_zonal` have no `2026-10-06` row (the bronze file is absent). That hole is left in place on purpose: it is the fixture that proves `assert_no_missing_dates` works.
+`grid_state` and `grid_zonal` have no `2026-10-06` row (the bronze file is absent). That hole is left in place on purpose: it is the fixture that proves `no_gaps` works — the gap shows up as a `172800`-second step from `2026-10-05` to `2026-10-07`, i.e. `2 * gap_seconds`.
 
-- `dbt build` is **expected to exit non-zero** with exactly one failing test (`assert_no_missing_dates`) and exactly two result rows: `2026-10-06` for `grid_state` and `2026-10-06` for `grid_zonal`.
-- `dbt build --exclude assert_no_missing_dates` must exit 0. That is the check that everything else is green.
+- `dbt build` is **expected to exit non-zero** with exactly two failing tests — `no_gaps_silver_grid_state_86400__delivery_date` and `no_gaps_silver_grid_zonal_86400__delivery_date` — one result row each: `previous_timestamp = 2026-10-05`, `delivery_date = 2026-10-07`, `delta_seconds = 172800`, `missing_periods = 1`. The generic-test form reports the gap per model, which is a stronger signal than one union node. dbt derives node names from the test name, model and arguments, so `no_gaps` lands as `<test>_<model>_<args>__<column>`; the argument order in the name follows neither the signature nor the YAML, so read the names from `target/manifest.json` rather than predicting them.
+- `dbt build --exclude tag:gap` must exit 0. That is the check that everything else is green.
 - There is no allowlist and no gap-exemption seed. The red build stays red until upstream restores the day; that is the intended signal.
 
 ## Adjacent tasks (out of scope)
@@ -77,6 +79,11 @@ dbt/
   dbt_project.yml                 # add silver: +materialized: view; pin seed column types
   seeds/
     state_aliases.csv             # (source, raw_state) -> canonical + attributes
+  macros/
+    generic/                      # custom generic tests, attached per model in _silver.yml
+      no_gaps.sql
+      rows_per_group_between.sql
+      distinct_per_group_between.sql
   models/
     silver/
       _silver.yml                 # docs + generic tests
@@ -85,13 +92,12 @@ dbt/
       silver_grid_state.sql
       silver_grid_zonal.sql
   tests/
-    assert_no_missing_dates.sql
-    assert_no_period_gaps.sql
-    assert_complete_state_coverage.sql
-    assert_state_alias_coverage.sql
-    assert_row_count_parity.sql
-    assert_grid_region_reconciliation.sql
+    assert_iex_state_alias_coverage.sql        # singular: seed <-> staging, iex_state
+    assert_grid_state_alias_coverage.sql       # singular: seed <-> staging, grid_state
+    assert_grid_region_reconciliation.sql      # singular: cross-model, warn severity
 ```
+
+Only the two cross-model invariants stay singular: seed<->staging coverage (split per source, so each failure names one tree) and the state-sum vs zonal reconciliation. Everything that is a property of a single model is a generic test attached in that model's `_silver.yml` block — adding a fifth silver model means adding lines next to its contract, and a forgotten test is visible as a missing line rather than as an absent member of a `union all`.
 
 No `dim_state` model in this spec: the seed is the dimension. Gold can wrap it later.
 
@@ -234,24 +240,42 @@ Grain: `(grid_region, delivery_date)` unique. `TOTAL` stays.
 
 ### Generic tests (`models/silver/_silver.yml`, error severity)
 
+Custom macros in `dbt/macros/generic/`:
+
+| Macro | Signature | Assertion |
+|---|---|---|
+| `no_gaps` | `(model, timestamp_column, gap_seconds, partition_columns=[])` | Distinct timestamps per partition, ordered: every consecutive pair must be exactly `gap_seconds` apart. Catches a missing slot, a whole missing date (`2 * gap`) and an off-grid extra row; returns the bracketing pair, `delta_seconds` and `missing_periods`. Spacing only — a uniformly shifted grid passes, and the first/last timestamp of a partition has no neighbour to check. |
+| `rows_per_group_between` | `(model, group_by_columns, min_rows, max_rows, row_condition=none)` | Row count per group within bounds. The group spine comes from the model itself (distinct group values), so a group with **0** matching rows is visible; returns out-of-range groups. |
+| `distinct_per_group_between` | `(model, group_by_columns, column_name, min_count, max_count)` | Distinct non-null values per group within bounds; returns out-of-range groups. |
+
+Column-level tests, as before:
+
 | Model | Test |
 |---|---|
-| `state_aliases` | unique `(source, raw_state)`; not_null `state_canonical`, `entity_kind`, `grid_region`; accepted_values `entity_kind`, `grid_region` |
+| `state_aliases` | unique `(source, raw_state)`; not_null `state_canonical`, `entity_kind`, `grid_region`; accepted_values `source`, `entity_kind`, `grid_region` |
 | `silver_iex_dam` | unique `interval_start_ist`; not_null `delivery_date`, `time_period`, `interval_start_ist`, `interval_end_ist`, `mcp_rs_mwh`, `mcv_mwh`; accepted_range `mcp_rs_mwh` >= 0 |
 | `silver_iex_state_dam` | unique_combination `(state_raw, interval_start_ist)`; not_null all keys + `price_rs_mwh`, `cleared_buy_mwh`; accepted_range `price_rs_mwh` >= 0 |
 | `silver_grid_state` | unique_combination `(state_raw, delivery_date)`; not_null `state_canonical`, `is_state`, `grid_region`, `energy_met_mwh`; `dbt_utils.expression_is_true` `energy_met_mwh >= 0`, `energy_shortage_mwh >= 0`, `max_demand_shortage_mw >= 0` (not `od_ud_mwh` — it is signed) |
 | `silver_grid_zonal` | unique_combination `(grid_region, delivery_date)`; not_null `demand_met_mw`, `energy_met_mwh`, `wind_gen_mwh`; `expression_is_true` energy/generation >= 0 |
 
+Model-level tests, attached in `_silver.yml`:
+
+| Model | Tests |
+|---|---|
+| `silver_iex_dam` | `no_gaps(interval_start_ist, 900)`; `dbt_utils.equal_rowcount(compare_model=stg_iex_dam)` |
+| `silver_iex_state_dam` | `no_gaps(interval_start_ist, 900, partition_columns=[state_raw])`; `distinct_per_group_between([delivery_date], state_canonical, 33, 33)`; `equal_rowcount(compare_model=stg_iex_state_dam)` |
+| `silver_grid_state` | `no_gaps(delivery_date, 86400)` **tagged `gap`**; `rows_per_group_between([delivery_date], 33, 33, row_condition="is_state")`; `equal_rowcount(compare_model=stg_grid_state)` |
+| `silver_grid_zonal` | `no_gaps(delivery_date, 86400)` **tagged `gap`**; `rows_per_group_between([delivery_date], 5, 5, row_condition="not is_total")`; `rows_per_group_between([delivery_date], 1, 1, row_condition="is_total")`; `equal_rowcount(compare_model=stg_grid_zonal)` |
+
+The `gap` tag sits on the two GRID instances only, not on the macro, so the deliberate fixture can be excluded with one token while a future model's gap test is never excluded by accident.
+
 `state_aliases.is_state` is pinned to `boolean` with `+column_types` in `dbt_project.yml`, so the column contract does not depend on CSV type inference.
 
 ### Singular tests (`dbt/tests/`)
 
-1. **`assert_no_missing_dates`** (error) — per model, generate a daily spine from `min(delivery_date)` to `max(delivery_date)` and anti-join present dates. Returns `source` + missing `delivery_date`. No allowlist. **This test is expected to fail.**
-2. **`assert_no_period_gaps`** (error) — `silver_iex_dam`: each delivery date x 96 15-minute starts, anti-join actual; `silver_iex_state_dam`: same per `state_raw x delivery_date`.
-3. **`assert_complete_state_coverage`** (error) — per date: grid_state must have 33 `is_state` rows; iex_state must have 33 distinct canonical states; grid_zonal must have exactly the five non-TOTAL regions plus TOTAL.
-4. **`assert_state_alias_coverage`** (error) — three branches: every `state_raw` in staging appears in `state_aliases`; every seed row is used by its declared source (no dead aliases); and for every `grid_state` row the seed's `grid_region` equals the staging `region`, so a typo in the seed cannot silently move an entity between regions.
-5. **`assert_row_count_parity`** (error) — staging vs silver row counts equal for all four models (silver must not silently drop rows).
-6. **`assert_grid_region_reconciliation`** (`severity: warn`) — per date x region, `abs(sum(grid_state.energy_met_mwh) - grid_zonal.energy_met_mwh) / zonal <= 5 %`, excluding `TOTAL`.
+1. **`assert_iex_state_alias_coverage`** (error) — every `iex_state` `state` in `stg_iex_state_dam` has a seed row, and every `iex_state` seed row is used (no dead aliases).
+2. **`assert_grid_state_alias_coverage`** (error) — the same two branches for `grid_state`, plus: for every `grid_state` row the seed's `grid_region` equals the staging `region`, so a typo in the seed cannot silently move an entity between regions.
+3. **`assert_grid_region_reconciliation`** (`severity: warn`) — per date x region, `abs(sum(grid_state.energy_met_mwh) - grid_zonal.energy_met_mwh) / zonal <= 5 %`, excluding `TOTAL`, summing **all** 45 grid entities (the 12 non-state ones are part of the zonal totals).
 
 ## TODO list
 
@@ -270,8 +294,8 @@ SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .
 | 2 | `silver_iex_dam` | `e038237` | Done |
 | 3 | `silver_iex_state_dam` | `4cbaab6` | Done |
 | 4 | `silver_grid_state` | `00e25f3` | Done |
-| 5 | `silver_grid_zonal` | | Done, awaiting commit |
-| 6 | Singular quality tests | | |
+| 5 | `silver_grid_zonal` | `ecbfadf`, `27a3d44` | Done |
+| 6 | Data-quality tests (generic per model + two singular) | | Done, awaiting commit |
 | 7 | Docs and final state | | |
 
 ### Task 1 — State alias seed + seed tests
@@ -330,19 +354,19 @@ Reviewer criterion:
 - `select count(*) from silver_grid_zonal where grid_region = 'TOTAL' and abs(energy_met_mwh - (select sum(energy_met_mwh) from silver_grid_zonal z2 where z2.delivery_date = silver_grid_zonal.delivery_date and z2.grid_region <> 'TOTAL')) / energy_met_mwh > 0.0005` -> **0**.
 - `select count(*) from silver_grid_zonal where delivery_date = '2026-10-06'` -> **0** (expected gap).
 
-### Task 6 — Singular quality tests
+### Task 6 — Data-quality tests (generic per model + two singular)
 
-Ships all six tests and wires them into `dbt build`.
+Ships the four generic-test macros, attaches them per model in `_silver.yml`, and keeps two singular tests for the cross-model invariants. `dbt build` wires everything automatically.
 
 Reviewer criterion:
 
-- `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .` exits **non-zero** with exactly one failing test, `assert_no_missing_dates`, returning exactly two rows: `grid_state | 2026-10-06` and `grid_zonal | 2026-10-06`.
-- The same command with `--exclude assert_no_missing_dates` exits **0**; the other five singular tests and all generic tests PASS.
-- `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt test --profiles-dir . --exclude assert_no_missing_dates` standalone exits 0.
-- Deliberately filtering one extra date out of a scratch copy makes `assert_no_missing_dates` return that date too.
-- Deleting the `HP` seed row makes `silver_grid_state.state_canonical` not-null fail and `assert_state_alias_coverage` fail.
-- Editing `HP`'s `grid_region` in the seed to `SR` makes `assert_state_alias_coverage` fail on region parity.
-- `assert_grid_region_reconciliation` is warn-level, so a marginal mismatch does not block the build.
+- `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .` exits **non-zero** with exactly two failing tests — `no_gaps_silver_grid_state_86400__delivery_date` and `no_gaps_silver_grid_zonal_86400__delivery_date` — one row each: `previous_timestamp = 2026-10-05`, `delivery_date = 2026-10-07`, `delta_seconds = 172800`, `missing_periods = 1`.
+- The same command with `--exclude tag:gap` exits **0**; every other test PASS.
+- `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt test --profiles-dir . --exclude tag:gap` standalone exits 0.
+- Deliberately filtering one extra date out of a scratch copy makes the two `no_gaps` grid tests each return that date too (build the models with `--select +tag:gap`, not the tests alone, or the views keep pointing at the old `SILVER_ROOT`). Dropping a single 15-minute row for one state (e.g. `state_raw = 'AP'`, `interval_start_ist = '2026-09-15 12:00:00'`) makes `no_gaps_silver_iex_state_dam_900__state_raw__interval_start_ist` return exactly one row — the bracketing pair `11:45 → 12:15`, `delta_seconds = 1800`, `missing_periods = 1` — which is the merged test's sensitivity proof.
+- Deleting the `HP` seed row makes `assert_grid_state_alias_coverage` fail and, because `dbt build` adds test→model edges, `silver_grid_state` is **skipped** (`SKIP=15`) rather than built with a NULL label. Re-selecting the model (`dbt build --select silver_grid_state`, which does not pull in the singular test) then shows the fallout: `not_null_silver_grid_state_state_canonical` / `_entity_kind` / `_is_state` / `_grid_region` and `rows_per_group_between_silver_grid_state_delivery_date__33__33__is_state` each fail 91 times (one row per date).
+- Editing `HP`'s `grid_region` in the seed to `SR` makes `assert_grid_state_alias_coverage` fail on region parity (and gate the model the same way).
+- `assert_grid_region_reconciliation` is warn-level, so a marginal mismatch does not block the build (warn is not in `MARK_DEPENDENT_ERRORS_STATUSES`, so it never gates either).
 
 ### Task 7 — Docs and final state
 
@@ -351,7 +375,7 @@ Reviewer criterion:
 Reviewer criterion:
 
 - `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt docs generate --profiles-dir .` writes `dbt/target/catalog.json`; `silver_*` appears with the documented columns.
-- The `--exclude assert_no_missing_dates` build is green from a clean `data/silver_gold/iex.duckdb` and is idempotent.
+- The `--exclude tag:gap` build is green from a clean `data/silver_gold/iex.duckdb` and is idempotent.
 - The full build still fails on exactly `2026-10-06` for the two grid sources — the deliberate proof that the gap test works.
 
 ## Decisions taken
@@ -362,14 +386,20 @@ Reviewer criterion:
 - State canonicalisation adds a label and attributes; **no row merging or aggregation**.
 - Canonicalisation groups are documented in this spec and in the seed: `goa`, `dnhdd`, `jandk`.
 - Gap tests hard-fail; the `2026-10-06` hole is intentionally left as the failing fixture. No allowlist.
+- Model-shaped invariants are **generic tests** attached per model in `_silver.yml`; only cross-model invariants are singular. The deliberate gap is tagged `gap` on the two GRID `no_gaps` instances so `--exclude tag:gap` is the single-token green check.
+- Completeness is **spacing-based**: one `no_gaps` macro orders the distinct timestamps per partition and requires every neighbour pair to be exactly `gap_seconds` apart, replacing the separate daily-spine (`no_missing_dates`) and slot-spine (`no_period_gaps`) tests. One test now covers both grains (`86400` for a `DATE` column, `900` for the 15-minute column), a whole missing date is just a `2 * gap` step, and a partition that is entirely absent for a date — invisible to both spine tests, which build their combos from rows that exist — now fails. The trade is absolute grid alignment: a uniformly shifted grid passes, because only the delta is asserted. The first and last timestamp of each partition still have no neighbour, so a missing leading/trailing period stays out of scope, exactly as before.
+- `dbt build` adds test→model edges (a test gates every model whose upstream set contains the test's dependencies). Splitting the alias-coverage test per source narrowed its dependencies to exactly one staging model, so it now **gates** that silver model: a broken seed skips the model instead of publishing a NULL-labelled view. The seed fixture therefore has to re-select the model to see the not_null/row-count fallout, and that is the intended behaviour, not a regression.
 - `grid_state` region is replaced by the seed's `grid_region`; `grid_zonal` keeps the source region plus `is_total`.
 - `grid_state`/`grid_zonal` keep daily grain and `delivery_date`; no synthetic daily timestamp.
 - `iex_state_dam.month` dropped as derived.
 - Reconciliation is a warn-level test because NLDC region assignment legitimately differs from the state-sum by up to ~2.3 %.
+  The state sum covers **all** 45 `grid_state` entities, not only the 33 state/UT rows: the zonal totals include
+  central-sector, private-genco, bulk-consumer and railway generation, so restricting the sum to `is_state` leaves a
+  13.3 % gap and turns the warn into permanent noise.
 - Within `silver_grid_zonal`, the `TOTAL` row is compared to the sum of the five regions at 0.05 % relative, not an absolute MWh tolerance: GRID reports `TOTAL` rounded to whole MU, so 4 dates legitimately differ by up to 0.46 MU (460 MWh).
 - `silver_grid_zonal.wind_gen_mwh` coalesces the source `-` to 0 instead of NULL. Evidence: `TOTAL` wind equals `NR + SR + WR` on 89 of 91 dates and differs by 0.40 / 0.44 MU (whole-MU rounding) on the other two, so the feed already counts ER/NER as zero wind. Tradeoff accepted: a genuine reporting outage would look like 0; revisit only if NLDC starts publishing ER/NER wind.
 - `state_aliases.is_state` is pinned with `+column_types` rather than relying on CSV type inference.
-- `assert_state_alias_coverage` also checks seed `grid_region` == staging `region` for `grid_state`, so the seed cannot silently reassign a region.
+- `assert_grid_state_alias_coverage` also checks seed `grid_region` == staging `region` for `grid_state`, so the seed cannot silently reassign a region.
 - The `justfile` is left unchanged; reviewer builds use the raw `uv run --directory dbt dbt …` form because `just` does not forward trailing flags.
 
 ## Deferred / for review

@@ -76,6 +76,14 @@ models:
       interval timestamps are built from `delivery_date` + `time_period`, every MW measure is
       converted to MWh over the 15-minute period, and `congestion` becomes a boolean. No
       filtering, no aggregation.
+    data_tests:
+      - no_gaps:
+          arguments:
+            timestamp_column: interval_start_ist
+            gap_seconds: 900
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: "{{ ref('stg_iex_dam') }}"
     columns:
       - name: delivery_date
         description: Delivery date in IST (passthrough).
@@ -130,6 +138,20 @@ models:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: [state_raw, interval_start_ist]
+      - no_gaps:
+          arguments:
+            timestamp_column: interval_start_ist
+            gap_seconds: 900
+            partition_columns: [state_raw]
+      - distinct_per_group_between:
+          arguments:
+            group_by_columns: [delivery_date]
+            column_name: state_canonical
+            min_count: 33
+            max_count: 33
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: "{{ ref('stg_iex_state_dam') }}"
     columns:
       - name: delivery_date
         description: Delivery date in IST (passthrough).
@@ -195,6 +217,21 @@ models:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: [state_raw, delivery_date]
+      - no_gaps:
+          config:
+            tags: [gap]
+          arguments:
+            timestamp_column: delivery_date
+            gap_seconds: 86400
+      - rows_per_group_between:
+          arguments:
+            group_by_columns: [delivery_date]
+            min_rows: 33
+            max_rows: 33
+            row_condition: "is_state"
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: "{{ ref('stg_grid_state') }}"
     columns:
       - name: delivery_date
         description: Delivery date (already DATE in the source).
@@ -264,6 +301,27 @@ models:
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns: [grid_region, delivery_date]
+      - no_gaps:
+          config:
+            tags: [gap]
+          arguments:
+            timestamp_column: delivery_date
+            gap_seconds: 86400
+      - rows_per_group_between:
+          arguments:
+            group_by_columns: [delivery_date]
+            min_rows: 5
+            max_rows: 5
+            row_condition: "not is_total"
+      - rows_per_group_between:
+          arguments:
+            group_by_columns: [delivery_date]
+            min_rows: 1
+            max_rows: 1
+            row_condition: "is_total"
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: "{{ ref('stg_grid_zonal') }}"
     columns:
       - name: delivery_date
         description: Delivery date (already DATE in the source).
