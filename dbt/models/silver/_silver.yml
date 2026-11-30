@@ -183,3 +183,73 @@ models:
                 min_value: 0
       - name: source_file
         description: Bronze file the row was parsed from.
+
+  - name: silver_grid_state
+    description: >
+      GRID-INDIA state-wise power supply position, one row per `(state_raw, delivery_date)`.
+      Derivation only: every MU measure is converted to MWh, and the seed's canonical label,
+      entity kind, state flag and `grid_region` are attached. The source `region` column is
+      replaced by the seed's `grid_region`. All 45 entities are kept, including the 12
+      non-state ones (`is_state = false`); filtering the state universe is gold's job.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [state_raw, delivery_date]
+    columns:
+      - name: delivery_date
+        description: Delivery date (already DATE in the source).
+        data_tests: [not_null]
+      - name: state_raw
+        description: >
+          Entity name verbatim from the source, including non-state entities (DVC, BALCO,
+          Bulk Consumer_* ISTS, ...). This is the grain key and the seed join key, so it is
+          never normalised.
+        data_tests: [not_null]
+      - name: state_canonical
+        description: >
+          Single analysis label from the seed. 44 distinct values over the 45 raw names, because
+          `DNHDDPDCL` and the state `DNHDD` collapse onto one label and `RIL JAMNAGAR` is casing
+          only. Non-state entities keep their own name as the label.
+        data_tests: [not_null]
+      - name: entity_kind
+        description: >
+          From the seed: `state` / `union_territory` for the 33 state/UT entities, plus
+          `private_genco`, `central_sector`, `bulk_consumer`, `railways` for the 12 others.
+        data_tests: [not_null]
+      - name: is_state
+        description: >
+          From the seed. Exactly 33 TRUE rows per delivery date, on every one of the 91 dates.
+        data_tests: [not_null]
+      - name: grid_region
+        description: >
+          From the seed, replacing the source `region`. One of `ER`, `NER`, `NR`, `SR`, `WR`.
+        data_tests: [not_null]
+      - name: max_demand_met_mw
+        description: Maximum demand met in MW (passthrough).
+      - name: max_demand_shortage_mw
+        description: Maximum demand shortage in MW (passthrough). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: energy_met_mwh
+        description: Energy met in MWh (`energy_met_mu` MU x 1000). Non-negative.
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: drawal_schedule_mwh
+        description: Drawal schedule in MWh (`drawal_schedule_mu` MU x 1000).
+      - name: od_ud_mwh
+        description: >
+          Over-drawal / under-drawal in MWh (`od_ud_mu` MU x 1000). Signed and deliberately not
+          range-tested: negative values are a legitimate deficit.
+      - name: energy_shortage_mwh
+        description: Energy shortage in MWh (`energy_shortage_mu` MU x 1000). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: source_file
+        description: Bronze file the row was parsed from.
