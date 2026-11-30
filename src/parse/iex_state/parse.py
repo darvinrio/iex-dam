@@ -3,21 +3,13 @@
 Pure transformation. The only decisions here are "is the existing parquet still
 current?" and "did the payload have any rows?"; everything else is delegated to
 :mod:`parse.iex_state.extract` and :mod:`parse.iex_state.store`.
-
-Task 1 ships a temporary single-state-month entrypoint
-(``python -m parse.iex_state.parse MONTH STATE``) for manual verification; the
-range CLI replaces it in Task 3.
 """
 
 from __future__ import annotations
 
-import argparse
-from datetime import datetime
-
 import polars as pl
 from loguru import logger
 
-from ingest.iex_state.constants import MONTH_FMT
 from ingest.iex_state.hashing import content_hash
 from ingest.iex_state.models import IngestError
 from ingest.iex_state.store import bronze_path
@@ -183,42 +175,3 @@ def parse_state_month(
         rows=frame.height,
         sha256=plan.sha,
     )
-
-
-def _main(argv: list[str] | None = None) -> int:
-    """Temporary Task 1 entrypoint: ``python -m parse.iex_state.parse MONTH STATE``."""
-    from ingest.iex.cli import configure_logging
-
-    parser = argparse.ArgumentParser(
-        prog="python -m parse.iex_state.parse",
-        description="Parse one bronze state-month into silver (temporary, Task 1).",
-    )
-    parser.add_argument("month", metavar="MONTH", help="bronze month, YYYY-MM")
-    parser.add_argument("state", metavar="STATE", help="state slug, e.g. N3_Punjab")
-    parser.add_argument(
-        "--refresh",
-        action="store_true",
-        help="re-parse even when the stored bronze hash matches",
-    )
-    args = parser.parse_args(argv)
-
-    configure_logging()
-
-    try:
-        datetime.strptime(args.month, MONTH_FMT)
-    except ValueError:
-        parser.error(f"invalid month {args.month!r}, expected YYYY-MM")
-
-    try:
-        result = parse_state_month(args.month, args.state, refresh=args.refresh)
-    except ParseError as exc:
-        logger.error(str(exc))
-        return 1
-
-    detail = f"{result.rows} rows" if result.path is not None else "no parquet"
-    logger.info(f"{args.month} {args.state}: {result.status} ({detail})")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(_main())

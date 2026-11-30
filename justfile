@@ -86,3 +86,27 @@ iex-state-refresh start="2026-08-01" end="2026-10-31":
 iex-state-gaps start="2026-08-01" end="2026-10-31":
     # check range for iex state data gaps
     uv run --directory src python -m ingest.iex_state {{start}} {{end}} --dry-run
+
+# IEX state-wise DSM parse of the bronze layer into per-state-month silver parquet.
+#
+# Same one-code-path split as the other parsers: `iex-state-parse` is the daily
+# run (today in IST), `iex-state-parse-backfill` / `-refresh` are the same sync
+# over an explicit range, `iex-state-parse-gaps` reports without writing. All are
+# gap- and hash-driven, safe to re-run. `start`/`end` default to empty so Python's
+# own defaults (2026-08-01 .. today in IST) apply.
+
+iex-state-parse start="" end="":
+    # parse every stale or missing live bronze state-month since last update
+    uv run --directory src python -m parse.iex_state {{start}} {{end}}
+
+iex-state-parse-backfill start="2026-08-01" end="2026-10-31":
+    # parse bronze state-months between range, skips state-months already up to date
+    uv run --directory src python -m parse.iex_state {{start}} {{end}}
+
+iex-state-parse-refresh start="2026-08-01" end="2026-10-31":
+    # re-parse every state-month in range regardless of stored hash
+    uv run --directory src python -m parse.iex_state {{start}} {{end}} --refresh
+
+iex-state-parse-gaps start="2026-08-01" end="2026-10-31":
+    # report state-months that would be parsed, writes nothing
+    uv run --directory src python -m parse.iex_state {{start}} {{end}} --dry-run

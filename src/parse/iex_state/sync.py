@@ -15,7 +15,6 @@ parquet whose stored bronze hash still matches is skipped.
 
 from __future__ import annotations
 
-import argparse
 from datetime import date
 
 from loguru import logger
@@ -122,73 +121,3 @@ def parse_range(
         empty=empty,
         failed=failed,
     )
-
-
-def _log_summary(report: ParseReport, *, dry_run: bool) -> None:
-    logger.info(
-        f"{report.files} bronze files, {report.written} written, "
-        f"{report.unchanged} unchanged, {report.empty} empty, "
-        f"{len(report.failed)} failed"
-        + (" (dry run)" if dry_run else "")
-    )
-
-
-def _main(argv: list[str] | None = None) -> int:
-    """Temporary Task 2 entrypoint: ``python -m parse.iex_state.sync START END``."""
-    from ingest.iex.cli import configure_logging, default_end, parse_cli_date
-    from parse.iex_state.constants import DEFAULT_START, TZ
-
-    parser = argparse.ArgumentParser(
-        prog="python -m parse.iex_state.sync",
-        description="Parse every live bronze state-month in a range (temporary).",
-    )
-    parser.add_argument(
-        "start",
-        metavar="START",
-        nargs="?",
-        default=DEFAULT_START,
-        help=f"first date, YYYY-MM-DD (default {DEFAULT_START})",
-    )
-    parser.add_argument(
-        "end",
-        metavar="END",
-        nargs="?",
-        default=None,
-        help=f"last date, YYYY-MM-DD (default today in {TZ})",
-    )
-    parser.add_argument(
-        "--refresh",
-        action="store_true",
-        help="re-parse every state-month in range, not only the stale ones",
-    )
-    parser.add_argument(
-        "--dry-run",
-        "--dry_run",
-        dest="dry_run",
-        action="store_true",
-        help="report what each state-month would do and write nothing",
-    )
-    args = parser.parse_args(argv)
-
-    configure_logging()
-
-    try:
-        start = parse_cli_date(args.start)
-    except ValueError:
-        parser.error(f"invalid start {args.start!r}, expected YYYY-MM-DD")
-
-    try:
-        end = default_end() if args.end is None else parse_cli_date(args.end)
-    except ValueError:
-        parser.error(f"invalid end {args.end!r}, expected YYYY-MM-DD")
-
-    if start > end:
-        parser.error(f"start {start.isoformat()} is after end {end.isoformat()}")
-
-    report = parse_range(start, end, refresh=args.refresh, dry_run=args.dry_run)
-    _log_summary(report, dry_run=args.dry_run)
-    return 1 if report.failed else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(_main())
