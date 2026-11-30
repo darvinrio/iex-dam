@@ -8,17 +8,33 @@ from typing import Literal
 
 import msgspec
 
+from parse.revision import RevisionPlan
+
 Status = Literal["written", "unchanged", "empty"]
+
+# What one stored revision needs before anything is written; ``parse`` is stale.
+PlanStatus = Literal["unchanged", "empty", "parse"]
 
 
 class ParseError(Exception):
-    """A single delivery date could not be parsed (unreadable payload or schema)."""
+    """A single revision of a delivery date could not be parsed."""
+
+
+class Plan(msgspec.Struct, frozen=True):
+    """What one revision of a delivery date needs, decided before anything is written."""
+
+    delivery_date: date
+    revision: RevisionPlan
+    existing: Path
+    status: PlanStatus
+    rows: list[dict]
 
 
 class FileResult(msgspec.Struct, frozen=True):
-    """Outcome of parsing one delivery date."""
+    """Outcome of parsing one stored revision."""
 
     delivery_date: date
+    revision: int
     status: Status
     path: Path | None
     rows: int
@@ -26,7 +42,7 @@ class FileResult(msgspec.Struct, frozen=True):
 
 
 class Failure(msgspec.Struct, frozen=True):
-    """A delivery date whose payload failed to parse, and why."""
+    """A revision whose payload failed to parse, and why."""
 
     delivery_date: date
     reason: str
@@ -35,7 +51,7 @@ class Failure(msgspec.Struct, frozen=True):
 class ParseReport(msgspec.Struct):
     """What a parse run over a date range actually did."""
 
-    files: int
+    revisions: int
     written: int
     unchanged: int
     empty: int

@@ -1,8 +1,10 @@
-"""Command-line entrypoint: ``python -m ingest.grid [start] [end] [--refresh] [--dry-run]``.
+"""Command-line entrypoint: ``python -m ingest.grid [start] [end] [--refresh] [--tail] [--dry-run]``.
 
 One code path for both jobs. ``just grid-backfill`` is this same sync over an
 explicit window; ``just grid-ingest`` is the daily cron, with ``end`` defaulting
-to today in Asia/Kolkata so a 00:30 IST run does not resolve "today" in UTC.
+to today in Asia/Kolkata and ``--tail`` adding the last
+``TAIL_REFRESH_DAYS`` calendar days so a revision published after the first
+fetch is still picked up.
 
 Exit codes: ``0`` clean run (including "nothing missing" and "unpublished"),
 ``1`` one or more dates failed or the catalogue could not be read, ``2`` bad
@@ -18,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from loguru import logger
 
-from ingest.grid.constants import CLI_DATE_FMT, DEFAULT_START, TZ
+from ingest.grid.constants import CLI_DATE_FMT, DEFAULT_START, TAIL_REFRESH_DAYS, TZ
 from ingest.grid.models import CatalogueError, SyncReport
 from ingest.grid.sync import sync
 
@@ -69,6 +71,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="re-fetch every date in range, not only the missing ones",
     )
     parser.add_argument(
+        "--tail",
+        action="store_true",
+        help=(
+            f"also re-check the last {TAIL_REFRESH_DAYS} calendar days of the range "
+            "(the daily cron; catches revisions published after the first fetch)"
+        ),
+    )
+    parser.add_argument(
         "--dry-run",
         "--dry_run",
         dest="dry_run",
@@ -110,7 +120,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"start {start.isoformat()} is after end {end.isoformat()}")
 
     try:
-        report = sync(start, end, refresh=args.refresh, dry_run=args.dry_run)
+        report = sync(
+            start,
+            end,
+            refresh=args.refresh,
+            tail_days=0 if args.refresh or not args.tail else TAIL_REFRESH_DAYS,
+            dry_run=args.dry_run,
+        )
     except CatalogueError as exc:
         logger.error(f"catalogue unreadable — {exc}")
         return 1

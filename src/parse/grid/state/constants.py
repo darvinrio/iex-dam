@@ -44,7 +44,17 @@ COLUMNS = (
 )
 
 # Appended after the payload cells.
-PROVENANCE = ("region", "delivery_date", "source_file")
+PROVENANCE = (
+    "region",
+    "delivery_date",
+    "source_file",
+    "published_ist",
+    "published_source",
+    "revision",
+    "first_ingested_at",
+    "last_ingested_at",
+    "sha256",
+)
 
 # Seven payload cells plus three provenance columns: nine Utf8 and one Date.
 OUTPUT_SCHEMA = pl.Schema(
@@ -61,7 +71,7 @@ SOURCE_SHA_KEY = "source_sha256"
 SOURCE_PATH_KEY = "source_path"
 PARSED_AT_KEY = "parsed_at"
 
-# Silver mirrors the bronze tree: ``grid/state/YYYY-MM/YYYY-MM-DD.parquet``.
+# Silver mirrors the bronze revision tree: ``grid/state/YYYY-MM/YYYY-MM-DD/<rev>_<sha8>.parquet``.
 SILVER_SOURCE_DIR = SILVER_DIR / SOURCE / DATASET
 
 

@@ -1,53 +1,53 @@
-"""Versioned bronze storage: live file, archive and the manifest log.
+"""Immutable, content-addressed bronze storage for the IEX state-wise DSM feed.
 
 Layout::
 
-    data/bronze/iex_state/DAM/2026-08/N3_Punjab.html
-    data/bronze/iex_state/DAM/2026-08/archive/N3_Punjab/20261201T050011Z_a1b2c3d4.html
+    data/bronze/iex_state/DAM/2026-08/N3_Punjab/20261129T1631_e5f6a7b8.html
     data/bronze/iex_state/manifest.jsonl
 
-The live file is named for the *segment, month and state*, never for the
-request's date range: a range that starts mid-month still stores the whole
-month, and "which file is latest" needs no lookup — for a human, for gap
-detection, or for the parser.
+The file name is identity: the compact first observation of this page revision
+plus the first eight hex characters of the table's content hash. A no-op refresh
+appends a manifest row and never renames or rewrites a file.
 
-A month still open is a work in progress, so it is rewritten in place
-(``replaced``). Once the month has closed its bytes can no longer change, so the
-copy being replaced is archived (``superseded``). The difference is what keeps a
-35-state open month at 35 files instead of ~1 050 archived ones.
+There is no live file and no archive. A revised page is a second file beside its
+predecessor; which one is newest is a dense rank computed from the manifest, not
+a property of the directory. The page is the revision unit: per-date hashing is
+deferred, so one revised page stamps every delivery date it contains.
 """
 
 from __future__ import annotations
 
-import json
 import os
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import msgspec
 from loguru import logger
 
 import config
+from ingest import manifest
 from ingest.iex_state.constants import (
     MANIFEST,
+    REVISION_TS_FMT,
     SEGMENT,
     SEGMENT_NAMES,
     SOURCE,
     STATES,
     TZ,
+    UNKNOWN_STAMP,
     WIRE_DATE_FMT,
     state_slug,
 )
 from ingest.iex_state.fetch import month_bounds
-from ingest.iex_state.hashing import content_hash, sha256_hex
-from ingest.iex_state.models import IngestError, ManifestRow, StateMonthResult, Status
+from ingest.iex_state.hashing import content_hash
+from ingest.iex_state.models import ManifestRow, StateMonthResult
+from ingest.publish import resolve_publish
 
-# Newest revision and fetch time per ``(segment, month, state)``, parsed from the
-# manifest once per process. Every stored key is a dict access rather than a
-# rescan of the whole append-only log.
-ManifestIndex = dict[tuple[str, str, str], tuple[int, str]]
-_INDEX: ManifestIndex | None = None
+# Newest observation per ``(segment, month, state)``, parsed from the manifest
+# once per process. Every stored key is a dict access rather than a rescan of the
+# whole append-only log.
+ObservationIndex = dict[tuple[str, str, str], datetime]
+_INDEX: ObservationIndex | None = None
 
 
 def today_ist() -> date:
@@ -62,109 +62,107 @@ def month_closed(month: str, today: date) -> bool:
 
 
 def month_end_instant(month: str) -> datetime:
-    """00:00 IST on the 1st of the following month.
+    """00:00 IST on the 1st of the following month, as a naive wall clock.
 
-    The earliest moment at which a fetch can be known to cover the whole month:
-    a fetch recorded before this instant may have missed its last days.
+    Naive because every manifest observation is stored naive (see
+    ``ingest.manifest``); mixing the two kinds raises on comparison. The
+    earliest moment at which a fetch can be known to cover the whole month is
+    this instant: a fetch recorded before it may have missed the last days.
     """
     start, _ = month_bounds(month)
     following = date(start.year + (start.month == 12), start.month % 12 + 1, 1)
-    return datetime.combine(following, time.min, tzinfo=ZoneInfo(TZ))
+    return datetime.combine(following, time.min)
 
 
-def bronze_path(month: str, state: str, segment: str = SEGMENT) -> Path:
-    """Live bronze file: ``iex_state/<SEGMENT>/<YYYY-MM>/<state_slug>.html``."""
+def revision_dir(month: str, state: str, segment: str = SEGMENT) -> Path:
+    """Directory holding every revision of one state-month page."""
     segment_name = SEGMENT_NAMES.get(segment, segment)
-    return config.BRONZE_DIR / SOURCE / segment_name / month / f"{state_slug(state)}.html"
+    return (
+        config.BRONZE_DIR / SOURCE / segment_name / month / state_slug(state)
+    )
 
 
-def _relative(path: Path | None) -> str:
-    if path is None:
-        return ""
+def revision_path(month: str, state: str, first: datetime | None, sha256: str) -> Path:
+    """``<YYYYMMDDTHHMM>_<sha8>.html`` under the state-month's directory."""
+    stamp = first.strftime(REVISION_TS_FMT) if first else UNKNOWN_STAMP
+    return revision_dir(month, state) / f"{stamp}_{sha256[:8]}.html"
+
+
+def _relative(path: Path) -> str:
     try:
         return str(path.relative_to(config.REPO_ROOT))
     except ValueError:
         return str(path)
 
 
-def _file_digest(path: Path) -> str:
-    """Content hash of a file already on disk.
+def _absolute(local_path: str) -> Path:
+    """A manifest ``local_path`` (repo-relative by contract) -> absolute path."""
+    candidate = Path(local_path)
+    return candidate if candidate.is_absolute() else config.REPO_ROOT / candidate
 
-    A hand-dropped or truncated file may not contain a complete table, so a
-    plain digest of the bytes is the fallback: the archive only needs a stable
-    name, not a comparison key.
+
+def _write(path: Path, raw: bytes) -> None:
+    """Write bytes atomically: a torn write is never a stored revision."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(raw)
+    os.replace(tmp, path)
+
+
+def _last_observed(row: dict) -> datetime | None:
+    """Latest observation of one fetch event, for staleness only.
+
+    Prefers ``last_ingested_at`` (naive IST) and falls back to the raw UTC
+    ``fetched_at`` of a legacy row. Ordering is all this needs, so a UTC value
+    read as naive is acceptable on the fallback path.
     """
-    raw = path.read_bytes()
-    try:
-        return content_hash(raw)
-    except IngestError:
-        return sha256_hex(raw)
+    stamp = manifest.parse_ts(row.get("last_ingested_at"))
+    if stamp is not None:
+        return stamp
+    return manifest.parse_ts(row.get("fetched_at"))
 
 
-def _archive_live_file(path: Path) -> Path:
-    """Move the current live file under ``archive/<state_slug>/<mtimeZ>_<sha8>.html``.
+def observation_index() -> ObservationIndex:
+    """Newest observation per key, parsed once per process.
 
-    The timestamp sorts, the hash disambiguates two writes in one second, and
-    the nested directory keeps the archive out of any ``<month>/*.html`` glob.
-    """
-    stat = path.stat()
-    sha8 = _file_digest(path)[:8]
-    stamp = datetime.fromtimestamp(stat.st_mtime, tz=UTC).strftime("%Y%m%dT%H%M%SZ")
-
-    archive_dir = path.parent / "archive" / path.stem
-    archive_dir.mkdir(parents=True, exist_ok=True)
-
-    target = archive_dir / f"{stamp}_{sha8}.html"
-    collision = 1
-    while target.exists():
-        target = archive_dir / f"{stamp}_{sha8}-{collision}.html"
-        collision += 1
-
-    os.replace(path, target)
-    return target
-
-
-def manifest_index() -> ManifestIndex:
-    """Newest ``revision`` and ``fetched_at`` per key, parsed once per process.
-
-    The newest ``fetched_at`` is what sync reads for staleness — it is the
-    record of when a state-month was actually asked for. The live file's mtime
-    is not: a ``cp``, a restore or a worktree checkout rewrites it to "now".
+    The newest clock is what sync reads for staleness — it is the record of when
+    a state-month was actually asked for. The live file's mtime is not: a ``cp``,
+    a restore or a worktree checkout rewrites it to "now".
     """
     global _INDEX
     if _INDEX is not None:
         return _INDEX
 
-    index: ManifestIndex = {}
-    if MANIFEST.is_file():
-        for line in MANIFEST.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            key = (row.get("segment"), row.get("month"), row.get("state"))
-            if not all(isinstance(part, str) and part for part in key):
-                continue
-            revision = int(row.get("revision") or 0)
-            fetched_at = str(row.get("fetched_at") or "")
-            prior_revision, prior_fetched = index.get(key, (0, ""))
-            index[key] = (max(prior_revision, revision), max(prior_fetched, fetched_at))
+    index: ObservationIndex = {}
+    for row in manifest.read_rows(MANIFEST):
+        key = (row.get("segment"), row.get("month"), row.get("state"))
+        if not all(isinstance(part, str) and part for part in key):
+            continue
+        observed = _last_observed(row)
+        if observed is None:
+            continue
+        prior = index.get(key)
+        if prior is None or observed > prior:
+            index[key] = observed
 
     _INDEX = index
     return _INDEX
 
 
-def _append_manifest(row: ManifestRow) -> None:
-    MANIFEST.parent.mkdir(parents=True, exist_ok=True)
-    with MANIFEST.open("ab") as handle:
-        handle.write(msgspec.json.encode(row) + b"\n")
+def bronze_path(month: str, state: str, segment: str = SEGMENT) -> Path:
+    """The newest stored page revision for a state-month.
 
-    index = manifest_index()
-    key = (row.segment, row.month, row.state)
-    revision, fetched_at = index.get(key, (0, ""))
-    index[key] = (max(revision, row.revision), max(fetched_at, row.fetched_at))
+    A compatibility hook for the parser, which still reads one file per page.
+    Revision-aware parsing arrives with Task 3b; until then this resolves the
+    manifest's latest revision rather than assuming a live file.
+    """
+    rows = manifest.select(
+        manifest.read_rows(MANIFEST), segment=segment, month=month, state=state
+    )
+    latest = manifest.latest(rows)
+    if latest is not None and latest.local_path:
+        return _absolute(latest.local_path)
+    return revision_dir(month, state, segment) / f"{UNKNOWN_STAMP}.html"
 
 
 def store_payload(
@@ -173,89 +171,98 @@ def store_payload(
     raw: bytes,
     *,
     url: str,
-    today: date | None = None,
 ) -> StateMonthResult:
-    """Write the fetched bytes, versioning them against the live file on disk.
+    """Store the fetched page as a revision of ``month``/``state``, deduped on sha.
 
-    Hashing the live file (rather than the manifest) means a hand-dropped or
-    truncated file is still handled: identical content is a no-op, different
-    content is archived — if the month has closed — before it is replaced.
+    The bytes are written only when this sha is not already on disk: a re-fetch
+    of identical content appends a manifest row with a fresh ``last_ingested_at``
+    and leaves the file untouched. If the recorded file has gone missing, the
+    same bytes are rewritten under the same identity name.
 
-    The revision comes from the manifest index, so it counts every recorded
-    change for the key even when the live file has since been deleted.
+    ``published_ist`` is the page-level synthetic anchor. The page spans many
+    delivery dates, so the row-level publish clock each date deserves is stamped
+    at parse time; the manifest value only orders page revisions and is always
+    ``assumed``.
     """
-    path = bronze_path(month, state)
-    label = STATES.get(state, state)
-    payload_sha = content_hash(raw)
+    sha = content_hash(raw)
+    now = manifest.now_ist()
+    rows = manifest.select(
+        manifest.read_rows(MANIFEST), segment=SEGMENT, month=month, state=state
+    )
+    stored_revision = manifest.revision_for(rows, sha)
 
-    live_present = path.is_file() and path.stat().st_size > 0
-    live_sha: str | None = None
-    if live_present:
-        try:
-            live_sha = content_hash(path.read_bytes())
-        except IngestError:
-            live_sha = None
-
-    revision = manifest_index().get((SEGMENT, month, state), (0, ""))[0]
-    archive_path: Path | None = None
-
-    if live_present and live_sha == payload_sha:
-        status: Status = "unchanged"
-        revision = revision or 1
-        logger.debug(f"{month} {state}: unchanged ({payload_sha[:8]})")
-    else:
-        revision += 1
-
-        tmp_path = path.with_name(path.name + ".tmp")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path.write_bytes(raw)
-
-        if live_present:
-            if month_closed(month, today or today_ist()):
-                status = "superseded"
-                archive_path = _archive_live_file(path)
-            else:
-                status = "replaced"
-        else:
-            status = "written"
-
-        os.replace(tmp_path, path)
-
-        log = logger.warning if status == "superseded" else logger.debug
-        log(
-            f"{month} {state}: {status} {_relative(path)} "
-            f"({len(raw):,} bytes, revision {revision})"
+    if stored_revision is not None:
+        path = (
+            _absolute(stored_revision.local_path)
+            if stored_revision.local_path
+            else revision_path(month, state, stored_revision.first_ingested_at, sha)
         )
+        first = stored_revision.first_ingested_at
+    else:
+        first = now
+        path = revision_path(month, state, first, sha)
+
+    present = path.is_file() and path.stat().st_size > 0
+    status = "unchanged" if present else "written"
+    if not present:
+        _write(path, raw)
+        log = logger.info if stored_revision is None else logger.warning
+        log(
+            f"{month} {state}: {status} {_relative(path)} ({len(raw):,} bytes)"
+            + ("" if stored_revision is None else " (file was missing)")
+        )
+    else:
+        logger.debug(f"{month} {state}: unchanged {_relative(path)} ({sha[:8]})")
 
     start, end = month_bounds(month)
-    _append_manifest(
+    # A month page cannot refine a per-date publish instant, so the anchor is the
+    # earliest delivery date the page covers and the source is always assumed.
+    published, source = resolve_publish(first, start, observed=False)
+
+    probe = {
+        "sha256": sha,
+        "published_ist": manifest.format_ts(published),
+        "published_source": source,
+        "first_ingested_at": manifest.format_ts(first),
+        "last_ingested_at": manifest.format_ts(now),
+        "local_path": _relative(path),
+        "bytes": len(raw),
+    }
+    revision = next(
+        rev.revision for rev in manifest.revisions([*rows, probe]) if rev.sha256 == sha
+    )
+
+    manifest.append_row(
+        MANIFEST,
         ManifestRow(
             segment=SEGMENT,
             state=state,
-            state_label=label,
+            state_label=STATES.get(state, state),
             month=month,
             from_date=start.strftime(WIRE_DATE_FMT),
             to_date=end.strftime(WIRE_DATE_FMT),
             url=url,
             fetched_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            published_ist=manifest.format_ts(published),
+            published_source=source,
+            first_ingested_at=manifest.format_ts(first),
+            last_ingested_at=manifest.format_ts(now),
             bytes=len(raw),
-            sha256=payload_sha,
+            sha256=sha,
             revision=revision,
             local_path=_relative(path),
             status=status,
-            archive_path=_relative(archive_path) or None,
-        )
+        ),
     )
 
     return StateMonthResult(
         segment=SEGMENT,
         month=month,
         state=state,
-        state_label=label,
+        state_label=STATES.get(state, state),
         status=status,
         path=path,
         revision=revision,
-        sha256=payload_sha,
+        sha256=sha,
         size=len(raw),
-        archive_path=archive_path,
     )

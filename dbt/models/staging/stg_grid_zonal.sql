@@ -12,5 +12,12 @@ select
     try_cast(solar_gen_mu as double)        as solar_gen_mu,
     try_cast(energy_shortage_mu as double)  as energy_shortage_mu,
     try_cast(max_demand_met_mw as double)   as max_demand_met_mw,
+    -- revision provenance, passed through untouched
+    published_ist,
+    published_source,
+    revision,
+    first_ingested_at,
+    last_ingested_at,
+    sha256,
     source_file
 from src

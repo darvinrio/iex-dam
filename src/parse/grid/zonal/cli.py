@@ -1,9 +1,9 @@
 """Command-line entrypoint: ``python -m parse.grid.zonal [start] [end] [--refresh] [--dry-run]``.
 
-Mirrors ``parse.grid.state.cli``: one code path for both jobs.
-``just grid-zonal-parse-backfill`` is this same sync over an explicit window;
-``just grid-zonal-parse`` is the daily run, with ``end`` defaulting to today in
-Asia/Kolkata so the range matches ingest.
+Mirrors ``parse.iex.cli`` and ``parse.iex_state.cli``: one code path for both
+jobs. ``just grid-zonal-parse-backfill`` is this same sync over an explicit
+window; ``just grid-zonal-parse`` is the daily run, with ``end`` defaulting to
+today in Asia/Kolkata so the range matches ingest.
 
 The unit is a delivery date, so the window is not rounded: a range is exactly the
 dates it names.
@@ -27,7 +27,7 @@ from parse.grid.zonal.sync import parse_range
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m parse.grid.zonal",
-        description="Parse every live bronze delivery date in a range into silver.",
+        description="Parse every stored bronze revision of a date in a range into silver.",
     )
     parser.add_argument(
         "start",
@@ -60,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def log_summary(report: ParseReport, *, dry_run: bool) -> None:
     logger.info(
-        f"{report.files} bronze files, {report.written} written, "
+        f"{report.revisions} revisions, {report.written} written, "
         f"{report.unchanged} unchanged, {report.empty} empty, "
         f"{len(report.failed)} failed"
         + (" (dry run)" if dry_run else "")

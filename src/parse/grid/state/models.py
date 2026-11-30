@@ -8,38 +8,39 @@ from typing import Literal
 
 import msgspec
 
+from parse.revision import RevisionPlan
+
 Status = Literal["written", "unchanged", "empty"]
 
-# What a delivery date needs before anything is written; ``parse`` means stale.
+# What one stored revision needs before anything is written; ``parse`` is stale.
 PlanStatus = Literal["unchanged", "empty", "parse"]
 
 
 class ParseError(Exception):
-    """A single delivery date could not be parsed (workbook, header or entity)."""
+    """A single revision of a delivery date could not be parsed."""
 
 
 class Plan(msgspec.Struct, frozen=True):
-    """What one delivery date needs, decided before anything is written.
+    """What one revision of a delivery date needs, decided before anything is written.
 
-    ``status`` is ``unchanged`` (the parquet already matches the bronze hash),
-    ``empty`` (a valid Section C with zero entity rows) or ``parse``. ``rows`` is
-    only populated for the last two, because an up-to-date date never has its
-    workbook read.
+    ``status`` is ``unchanged`` (the parquet already matches the revision's
+    hash and observation time), ``empty`` (a valid Section C with zero entity
+    rows) or ``parse``. ``rows`` is only populated for the last two, because an
+    up-to-date revision never has its workbook read.
     """
 
     delivery_date: date
-    bronze: Path
+    revision: RevisionPlan
     existing: Path
-    sha: str
-    prior_sha: str | None
     status: PlanStatus
     rows: list[list[str]]
 
 
 class FileResult(msgspec.Struct, frozen=True):
-    """Outcome of parsing one delivery date."""
+    """Outcome of parsing one stored revision."""
 
     delivery_date: date
+    revision: int
     status: Status
     path: Path | None
     rows: int
@@ -47,7 +48,7 @@ class FileResult(msgspec.Struct, frozen=True):
 
 
 class Failure(msgspec.Struct, frozen=True):
-    """A delivery date whose workbook failed to parse, and why."""
+    """A revision whose workbook failed to parse, and why."""
 
     delivery_date: date
     reason: str
@@ -56,7 +57,7 @@ class Failure(msgspec.Struct, frozen=True):
 class ParseReport(msgspec.Struct):
     """What a parse run over a date range actually did."""
 
-    files: int
+    revisions: int
     written: int
     unchanged: int
     empty: int

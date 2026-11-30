@@ -15,8 +15,6 @@ together for a single state-month.
 
 from __future__ import annotations
 
-from datetime import date
-
 from loguru import logger
 
 from ingest.iex_state.constants import BASE_URL
@@ -25,9 +23,7 @@ from ingest.iex_state.models import StateMonthResult
 from ingest.iex_state.store import store_payload
 
 
-def ingest_state_month(
-    month: str, state: str, *, today: date | None = None
-) -> StateMonthResult:
+def ingest_state_month(month: str, state: str) -> StateMonthResult:
     """Fetch and store one state-month, whatever the page contains.
 
     Raises ``ValueError`` for an unparseable month or an unknown state, and
@@ -39,4 +35,4 @@ def ingest_state_month(
     logger.debug(f"{month} {state}: fetching {form['dlvDate']} -> {form['tdlvDate']}")
 
     raw = fetch_page(form)
-    return store_payload(month, state, raw, url=BASE_URL, today=today)
+    return store_payload(month, state, raw, url=BASE_URL)

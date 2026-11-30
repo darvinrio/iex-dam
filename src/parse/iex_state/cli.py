@@ -28,7 +28,7 @@ from parse.iex_state.sync import parse_range
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m parse.iex_state",
-        description="Parse every live bronze state-month in a range into silver.",
+        description="Parse every stored bronze page revision of a state-month in a range into silver.",
     )
     parser.add_argument(
         "start",
@@ -61,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def log_summary(report: ParseReport, *, dry_run: bool) -> None:
     logger.info(
-        f"{report.files} bronze files, {report.written} written, "
+        f"{report.revisions} revisions, {report.written} written, "
         f"{report.unchanged} unchanged, {report.empty} empty, "
         f"{len(report.failed)} failed"
         + (" (dry run)" if dry_run else "")

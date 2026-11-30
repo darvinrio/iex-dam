@@ -91,22 +91,23 @@ def entries_between(start: date, end: date) -> list[CatalogueEntry]:
     return found
 
 
-def _revision_key(entry: CatalogueEntry) -> tuple[datetime, int]:
-    """Newest publish time wins; an unparseable one sorts as oldest."""
+def _revision_key(entry: CatalogueEntry) -> tuple[bool, datetime, int]:
+    """Publish order: oldest ``ModifiedOn`` first, unparseable last, then ``Id``."""
     try:
         modified = datetime.strptime(entry.ModifiedOn or "", MODIFIED_FMT)
     except ValueError:
-        modified = datetime.min
-    return (modified, entry.Id)
+        return (True, datetime.min, entry.Id)
+    return (False, modified, entry.Id)
 
 
-def latest_entry(day: date) -> CatalogueEntry | None:
-    """The one xls entry to store for a delivery date, or ``None`` if unpublished.
+def entries_for(day: date) -> list[CatalogueEntry]:
+    """**Every** xls entry for a delivery date, oldest publish first.
 
-    Selection is publisher metadata — newest ``ModifiedOn``, tie-break highest
-    ``Id`` — not content sniffing.
+    A report date can appear more than once: a revision is published under a new
+    filename while the original stays listed. Ingest stores each distinct
+    revision, so this returns all of them rather than the newest — ordering is
+    publisher metadata, not content sniffing.
     """
     candidates = entries_between(day, day)
-    if not candidates:
-        return None
-    return max(candidates, key=_revision_key)
+    candidates.sort(key=_revision_key)
+    return candidates

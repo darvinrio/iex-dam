@@ -11,12 +11,10 @@ dates failed to parse, ``2`` bad arguments.
 from __future__ import annotations
 
 import argparse
-import sys
 
 from loguru import logger
 
 from ingest.iex.cli import (
-    LOG_FORMAT,
     configure_logging,
     default_end,
     parse_cli_date,
@@ -29,7 +27,7 @@ from parse.iex.sync import parse_range
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m parse.iex",
-        description="Parse every live bronze delivery date in a range into silver.",
+        description="Parse every stored bronze revision of a date in a range into silver.",
     )
     parser.add_argument(
         "start",
@@ -62,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def log_summary(report: ParseReport, *, dry_run: bool) -> None:
     logger.info(
-        f"{report.files} bronze files, {report.written} written, "
+        f"{report.revisions} revisions, {report.written} written, "
         f"{report.unchanged} unchanged, {report.empty} empty, "
         f"{len(report.failed)} failed"
         + (" (dry run)" if dry_run else "")

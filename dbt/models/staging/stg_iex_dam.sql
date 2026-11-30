@@ -9,5 +9,12 @@ select
     try_cast(final_scheduled_volume as double) as final_scheduled_volume,
     try_cast(mcp as double)                    as mcp,
     congestion,
+    -- revision provenance, passed through untouched
+    published_ist,
+    published_source,
+    revision,
+    first_ingested_at,
+    last_ingested_at,
+    sha256,
     source_file
 from src

@@ -19,9 +19,21 @@ DP = "SELECT_RANGE"
 URL_DATE_FMT = "%d-%m-%Y"
 CLI_DATE_FMT = "%Y-%m-%d"
 
+# A revision file is named for its *first observation* and content: the IEX feed
+# carries no publisher clock, and the observation is the only ordering the bytes
+# give us. ``unknown`` stands in when no observation could be read.
+REVISION_TS_FMT = "%Y%m%dT%H%M"
+UNKNOWN_STAMP = "unknown"
+
 INTERVALS_PER_DAY = 96
 DEFAULT_START = "2026-08-01"
 TZ = "Asia/Kolkata"
+
+# Every daily run re-checks the last N calendar days even when they are already
+# stored: a revision published after the first fetch is invisible to a
+# missing-only cron. ``iex-backfill`` stays missing-only; ``--refresh`` still
+# means the whole requested range.
+TAIL_REFRESH_DAYS = 3
 
 RETRY_ATTEMPTS = 3
 RETRY_BACKOFF = 2.0

@@ -9,5 +9,12 @@ select
     bid_area,
     state,
     month,
+    -- revision provenance, passed through untouched
+    published_ist,
+    published_source,
+    revision,
+    first_ingested_at,
+    last_ingested_at,
+    sha256,
     source_file
 from src
