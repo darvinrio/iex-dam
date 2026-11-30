@@ -4,12 +4,13 @@ models:
   - name: stg_iex_dam
     description: >
       IEX day-ahead market clearing, concatenated over every silver parquet file. One row per
-      delivery date and 15-minute period. Measures are try_cast to DOUBLE; the payload `date`
-      column is dropped in favour of the authoritative `delivery_date`.
+      delivery date, revision and 15-minute period. Measures are try_cast to DOUBLE; the payload
+      `date` column is dropped in favour of the authoritative `delivery_date`. Provenance columns
+      are passed through untouched so a date can carry more than one stored revision.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
-            combination_of_columns: [delivery_date, time_period]
+            combination_of_columns: [delivery_date, time_period, revision]
     columns:
       - name: delivery_date
         description: Delivery date of the cleared period (DATE).
@@ -23,16 +24,37 @@ models:
       - name: mcv
         description: Market clearing volume (MW).
         data_tests: [not_null]
+      - name: published_ist
+        description: Naive IST instant at which this revision became available.
+        data_tests: [not_null]
+      - name: published_source
+        description: How `published_ist` was derived — `catalogue`, `observed` or `assumed`.
+        data_tests: [not_null]
+      - name: revision
+        description: 1-based dense rank of distinct content shas within the delivery date.
+        data_tests: [not_null]
+      - name: first_ingested_at
+        description: Naive IST timestamp of the earliest observation of these bytes.
+        data_tests: [not_null]
+      - name: last_ingested_at
+        description: Naive IST timestamp of the latest confirmation of these bytes.
+        data_tests: [not_null]
+      - name: sha256
+        description: Content hash identifying the immutable source file.
+        data_tests: [not_null]
+      - name: source_file
+        description: Path of the revision file the row was parsed from.
 
   - name: stg_iex_state_dam
     description: >
       IEX state-wise DSM clearing, concatenated over every silver parquet file. One row per
-      delivery date, state and 15-minute period. This is the only tree whose delivery_date
-      arrives as text and is parsed here.
+      delivery date, state, 15-minute period and page revision. This is the only tree whose
+      delivery_date arrives as text and is parsed here. Provenance columns are passed through
+      untouched.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
-            combination_of_columns: [delivery_date, state, time_period]
+            combination_of_columns: [delivery_date, state, time_period, revision]
     columns:
       - name: delivery_date
         description: Delivery date, parsed from the source `DD/MM/YYYY` text.
@@ -46,16 +68,37 @@ models:
       - name: price_rs_mwh
         description: DSM clearing price (Rs/MWh).
         data_tests: [not_null]
+      - name: published_ist
+        description: Naive IST synthetic publish instant (`delivery_date - 1 day, 13:00`).
+        data_tests: [not_null]
+      - name: published_source
+        description: How `published_ist` was derived — always `assumed` for the state pages.
+        data_tests: [not_null]
+      - name: revision
+        description: 1-based dense rank of the state-month page revisions.
+        data_tests: [not_null]
+      - name: first_ingested_at
+        description: Naive IST timestamp of the earliest observation of these bytes.
+        data_tests: [not_null]
+      - name: last_ingested_at
+        description: Naive IST timestamp of the latest confirmation of these bytes.
+        data_tests: [not_null]
+      - name: sha256
+        description: Content hash identifying the immutable source page file.
+        data_tests: [not_null]
+      - name: source_file
+        description: Path of the page revision file the row was parsed from.
 
   - name: stg_grid_state
     description: >
-      GRID-INDIA state-wise power supply position. One row per delivery date and entity. All 45
-      entities are kept verbatim, including non-state ones (DVC, BALCO, Bulk Consumer_* ISTS);
-      filtering the state universe is gold's job.
+      GRID-INDIA state-wise power supply position. One row per delivery date, entity and revision.
+      All 45 entities are kept verbatim, including non-state ones (DVC, BALCO, Bulk Consumer_*
+      ISTS); filtering the state universe is gold's job. Provenance columns are passed through
+      untouched.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
-            combination_of_columns: [delivery_date, state]
+            combination_of_columns: [delivery_date, state, revision]
     columns:
       - name: delivery_date
         description: Delivery date (already DATE in silver).
@@ -69,15 +112,36 @@ models:
       - name: energy_met_mu
         description: Energy met (MU).
         data_tests: [not_null]
+      - name: published_ist
+        description: Naive IST instant of the catalogue `ModifiedOn` for this revision.
+        data_tests: [not_null]
+      - name: published_source
+        description: How `published_ist` was derived — always `catalogue` for GRID.
+        data_tests: [not_null]
+      - name: revision
+        description: 1-based dense rank of distinct content shas within the delivery date.
+        data_tests: [not_null]
+      - name: first_ingested_at
+        description: Naive IST timestamp of the earliest observation of these bytes.
+        data_tests: [not_null]
+      - name: last_ingested_at
+        description: Naive IST timestamp of the latest confirmation of these bytes.
+        data_tests: [not_null]
+      - name: sha256
+        description: Content hash identifying the immutable source file.
+        data_tests: [not_null]
+      - name: source_file
+        description: Path of the revision file the row was parsed from.
 
   - name: stg_grid_zonal
     description: >
-      GRID-INDIA regional power supply position. One row per delivery date and region, including
-      the redundant `region = 'TOTAL'` aggregate row. Excluding TOTAL is gold's job.
+      GRID-INDIA regional power supply position. One row per delivery date, region and revision,
+      including the redundant `region = 'TOTAL'` aggregate row. Excluding TOTAL is gold's job.
+      Provenance columns are passed through untouched.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
-            combination_of_columns: [delivery_date, region]
+            combination_of_columns: [delivery_date, region, revision]
     columns:
       - name: delivery_date
         description: Delivery date (already DATE in silver).
@@ -92,3 +156,23 @@ models:
         description: >
           Wind generation (MU). Deliberately nullable and not tested: NLDC reports `-` for ER and
           NER on every date (182 of 546 rows), which lands as NULL.
+      - name: published_ist
+        description: Naive IST instant of the catalogue `ModifiedOn` for this revision.
+        data_tests: [not_null]
+      - name: published_source
+        description: How `published_ist` was derived — always `catalogue` for GRID.
+        data_tests: [not_null]
+      - name: revision
+        description: 1-based dense rank of distinct content shas within the delivery date.
+        data_tests: [not_null]
+      - name: first_ingested_at
+        description: Naive IST timestamp of the earliest observation of these bytes.
+        data_tests: [not_null]
+      - name: last_ingested_at
+        description: Naive IST timestamp of the latest confirmation of these bytes.
+        data_tests: [not_null]
+      - name: sha256
+        description: Content hash identifying the immutable source file.
+        data_tests: [not_null]
+      - name: source_file
+        description: Path of the revision file the row was parsed from.

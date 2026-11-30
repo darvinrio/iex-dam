@@ -11,23 +11,23 @@ sources:
       - name: iex_dam
         description: IEX day-ahead market clearing, one row per delivery date and 15-minute period.
         config:
-          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/iex/*/*.parquet', union_by_name=true)"
+          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/iex/*/*/*.parquet', union_by_name=true)"
 
       - name: iex_state_dam
         description: IEX state-wise DSM clearing, one row per delivery date, state and 15-minute period.
         config:
-          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/iex_state/DAM/*/*.parquet', union_by_name=true)"
+          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/iex_state/DAM/*/*/*.parquet', union_by_name=true)"
 
       - name: grid_state
         description: >
           GRID-INDIA state-wise power supply position (MOP_E section), one row per delivery date and
           entity. The 45 entities include non-states (DVC, BALCO, Bulk Consumer_* ISTS).
         config:
-          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/grid/state/*/*.parquet', union_by_name=true)"
+          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/grid/state/*/*/*.parquet', union_by_name=true)"
 
       - name: grid_zonal
         description: >
           GRID-INDIA regional power supply position, one row per delivery date and region. Includes a
           region='TOTAL' row that equals the sum of the five real regions.
         config:
-          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/grid/zonal/*/*.parquet', union_by_name=true)"
+          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/grid/zonal/*/*/*.parquet', union_by_name=true)"
