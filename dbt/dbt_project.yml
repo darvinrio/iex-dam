@@ -9,6 +9,11 @@ models:
   transform:
     staging:
       +materialized: view
+    gold:
+      # Gold is a training snapshot, not a derivation: a table survives silver
+      # re-parses and late bronze revisions. Deliberate exception to the
+      # "derivations are views" convention.
+      +materialized: table
 
 seeds:
   transform:
