@@ -1,12 +1,13 @@
 # Revision Provenance Plumbing
 
-**Spec revision: 1**
+**Spec revision: 2**
 
 ## Spec revisions
 
 | Rev | Date | Change |
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec. Voids `010-gold-dam-features.md` as its source of truth for revisions. Stores every distinct workbook revision in bronze, attaches a publish timestamp and an ingest timestamp through parse into all four silver trees, and makes lag/grouping tests revision-aware. Gold is deferred to a follow-up spec. |
+| 2 | 2026-11-30 | No archive migration: bronze is rebuilt by clean re-ingest for all three sources, so the manual-test archives are discarded. IEX revision order breaks ties on `first_ingested_at`. Adds the IEX silver path layout, revision-aware uniqueness for `interval_start_ist`, the extra source glob segment, and stale-parquet cleanup when a dense rank renumbers. |
 
 ## Overall task
 
@@ -24,7 +25,8 @@ The deliverables:
 
 1. **Ingest keeps every distinct revision.** Bronze becomes a set of immutable, content-addressed
    files per delivery date (per state-month for the IEX state tree), never a single "live" file
-   that overwrites its predecessor.
+   that overwrites its predecessor. The existing tree is rebuilt by clean re-ingest for every
+   source; there is no in-place migration.
 2. **Two timestamps are recorded.** `published_ist` is when the publisher made that revision
    available (GRID: catalogue `ModifiedOn`; IEX: observed fetch or a documented default).
    `last_ingested_at` is when we last confirmed those bytes. Only `published_ist` may drive an
@@ -41,8 +43,8 @@ existing tests still pass. No gold table, no as-of selection logic, no backend/f
 
 - `gold_dam_features` (the voided spec 010). It is re-specified after this lands, and its GRID join
   becomes "newest revision with `published_ist <= D-1 12:00`" instead of "latest manifest row".
-- Per-delivery-date revision hashing for the IEX state tree. Rev 1 keeps the state-month page as
-  the revision unit; the consequence (a page revision duplicates the month's dates in silver) is
+- Per-delivery-date revision hashing for the IEX state tree. This spec keeps the state-month page
+  as the revision unit; the consequence (a page revision duplicates the month's dates in silver) is
   accepted and documented.
 - Verifying IEX publication timing. The 13:00 default is an assumption, not a measured fact.
 - Recovering the missing GRID `2026-10-06` bronze date upstream.
@@ -62,8 +64,9 @@ existing tests still pass. No gold table, no as-of selection logic, no backend/f
 | Current `silver_grid_zonal` | 546 rows, 91 dates, 6 rows each |
 | Current `silver_iex_dam` | 8 832 rows, 92 dates × 96 periods |
 | Current `silver_iex_state_dam` | 309 120 rows, 92 dates × 96 periods × 35 raw states |
-| Current manifest | 92 rows, all `revision = 1`, no `published_ist` |
-| Existing archive | GRID has no archive; IEX/IEX state archives hold superseded bytes but parse never reads them |
+| Current GRID manifest | 92 rows, all `revision = 1`, no `published_ist` |
+| Current IEX manifests | `sha256` values were written under an older hashing definition and no longer match the bytes; the clean re-ingest replaces them outright |
+| Existing archive | GRID has none. The IEX/IEX state archives are manual-test artifacts, not publisher revisions; they are discarded and every source is re-ingested clean |
 
 Two consequences follow directly:
 
@@ -105,18 +108,25 @@ One row per **fetch event**, not per revision. New/changed fields:
 | `published_source` | `catalogue` (GRID `ModifiedOn`), `observed` (IEX live fetch), `assumed` (IEX default) |
 | `first_ingested_at` | earliest observation of this `(key, sha256)`, naive IST |
 | `last_ingested_at` | this row's fetch time, naive IST (replaces the semantics of `fetched_at` downstream; the raw UTC `fetched_at` stays) |
-| `revision` | dense rank of distinct `sha256` within the key, ordered by `(published_ist, sha256)` |
+| `revision` | dense rank of distinct `sha256` within the key, ordered by `(published_ist, first_ingested_at, sha256)` |
 | `sha256`, `local_path`, `status` | unchanged in meaning |
 
 `status` remains `written` / `unchanged`; `written` means a sha not seen before for this key,
-`unchanged` means the bytes are already stored and only the observation time moved.
+`unchanged` means the bytes are already stored and only the observation time moved. IEX synthetic
+publish times tie by construction, so `first_ingested_at` is the tiebreaker that restores
+chronological order.
 
 ### Silver (one parquet per revision)
 
 ```
 data/silver/grid/state/2026-10/2026-10-15/1_cf05c825.parquet
 data/silver/grid/state/2026-10/2026-10-15/2_bffdc8e1.parquet
+data/silver/iex/2026-10/2026-10-15/1_a1b2c3d4.parquet
+data/silver/iex_state/DAM/2026-10/N3_Punjab/1_e5f6a7b8.parquet
 ```
+
+Silver mirrors bronze: one `<revision>_<sha8>.parquet` under the key's directory. IEX state writes
+one parquet per state-month page revision.
 
 Every tree appends the same provenance columns to its payload:
 
@@ -144,8 +154,8 @@ Every tree appends the same provenance columns to its payload:
 | `EXPECTED_GRID_FILES` | 93 | 92 dates, one of which has two revisions |
 | `EXPECTED_GRID_ROWS` | 3 647 | 3 608 + 39 (the second `2026-10-15` revision) |
 | `EXPECTED_GRID_ZONAL_ROWS` | 552 | 546 + 6 |
-| `EXPECTED_IEX_ROWS` | 8 832 | unchanged; no IEX revisions in the corpus |
-| `EXPECTED_IEX_STATE_ROWS` | 309 120 | unchanged; no IEX state revisions in the corpus |
+| `EXPECTED_IEX_ROWS` | 8 832 | one revision per key after the clean re-ingest |
+| `EXPECTED_IEX_STATE_ROWS` | 309 120 | one revision per key after the clean re-ingest |
 | `REVISION_GRID_DATE` | `2026-10-15` | the one date with two stored revisions today |
 
 ## TODO list
@@ -159,9 +169,9 @@ SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed (rev 1) | | Pending |
+| 0 | Spec reviewed and committed (rev 2) | | Pending |
 | 1 | GRID ingest: per-date revision dirs, all catalogue entries, timestamps, tail refresh | | Pending |
-| 2 | IEX / IEX state ingest: layout migration, timestamps, tail refresh | | Pending |
+| 2 | IEX / IEX state ingest: revision layout, timestamps, tail refresh, clean re-ingest | | Pending |
 | 3a | GRID parse: one parquet per revision, provenance columns | | Pending |
 | 3b | IEX / IEX state parse: same columns, page-level revision | | Pending |
 | 4 | dbt staging: pass-through + revision-aware uniqueness | | Pending |
@@ -180,7 +190,8 @@ Rules:
 - Download and hash each; if the sha is already stored for that date, do not write a file, but do
   append a manifest row with a fresh `last_ingested_at`.
 - If the sha is new, write `<YYYYMMDDTHHMM>_<sha8>.xls` under `YYYY-MM/YYYY-MM-DD/`.
-- `revision` is the dense rank of distinct shas for the date by `(published_ist, sha256)`.
+- `revision` is the dense rank of distinct shas for the date by
+  `(published_ist, first_ingested_at, sha256)`.
 - `published_ist` is `ModifiedOn` parsed as naive IST; `published_source = 'catalogue'`.
 - `grid-ingest` targets = missing dates **plus** the last `TAIL_REFRESH_DAYS` calendar days.
   `grid-backfill` remains missing-only; `--refresh` remains the whole requested range.
@@ -201,9 +212,8 @@ Reviewer criterion:
 
 ### Task 2 — IEX and IEX state ingest
 
-Ships: the same manifest fields, the same per-key revision directories, a tail refresh, and an
-offline migration that moves the existing live + archived files into the new layout using the
-manifest (no network, no byte changes).
+Ships: the same manifest fields and per-key revision directories as GRID, a tail refresh, and a
+clean re-ingest into the new layout. There is no archive migration and no offline move.
 
 Rules:
 
@@ -213,13 +223,18 @@ Rules:
   observation and set `published_source = 'observed'`; otherwise `assumed`.
 - The state-month page is the revision unit for `iex_state`. One page revision stamps every date
   in the page. Per-date hashing is explicitly deferred.
-- Migration is a one-off command/target: verify every manifest `sha256` after the move, keep the
-  old tree until the check passes.
+- Rebuild is destructive and approved (`data/` is gitignored): remove `data/bronze/iex` and
+  `data/bronze/iex_state` outright, then `just iex-backfill` and `just iex-state-backfill` into the
+  new layout. The `archive/` directories are manual-test churn and are not carried forward.
+- The fresh ingest writes a fresh manifest; historical rows are not reused, because their
+  `sha256` values were computed under an older hashing definition.
 
 Reviewer criterion:
 
-- Bronze file counts after migration equal the pre-migration live + archive counts (no file lost).
-- `select count(*) from (select distinct sha256 from manifest where source='iex')` equals the
+- `find data/bronze/iex -name '*.rsc' | wc -l` -> **92**;
+  `find data/bronze/iex_state -name '*.html' | wc -l` -> **105**; no `archive/` directory exists.
+- Every manifest row's `sha256` equals the recomputed content hash of its file, and
+  `select count(*) from (select distinct sha256 from manifest where source='iex')` equals the
   number of files on disk.
 - A new IEX manifest row carries `published_ist = delivery_date - 1 day 13:00`,
   `published_source` in `observed`/`assumed`, and a non-null `last_ingested_at`.
@@ -238,6 +253,9 @@ Rules:
 - Staleness is per revision: the parquet exists and its stored `sha256` and `last_ingested_at`
   match the manifest. A newer `last_ingested_at` rewrites only that revision's parquet.
 - A date with no live/revision file stays a WARNING, as today (`2026-10-06`).
+- A late-arriving older revision renumbers the dense ranks, so parse removes parquet files for a
+  date that are not in the current `(revision, sha256)` set; the source glob must never pick up a
+  stranded file.
 
 Reviewer criterion:
 
@@ -262,6 +280,8 @@ Rules:
 - National IEX is parsed per delivery-date revision.
 - IEX state is parsed per state-month page revision; every row carries the page's `revision` and
   the row's own synthetic `published_ist`.
+- Silver files are `iex/YYYY-MM/YYYY-MM-DD/<revision>_<sha8>.parquet` and
+  `iex_state/DAM/YYYY-MM/<slug>/<revision>_<sha8>.parquet`.
 - Existing derivations (`interval_start_ist`, MW→MWh, alias joins) are untouched.
 
 Reviewer criterion:
@@ -284,6 +304,9 @@ Rules:
 - No casting or filtering changes beyond passing columns through.
 - `unique_combination_of_columns` keys gain `revision` (the revision is unique within a date; the
   date is not unique within a tree any more).
+- All four `models/sources.yml` globs gain one path segment for the per-revision directory:
+  `iex/*/*/*.parquet`, `iex_state/DAM/*/*/*.parquet`, `grid/state/*/*/*.parquet`,
+  `grid/zonal/*/*/*.parquet`.
 
 Reviewer criterion:
 
@@ -311,6 +334,8 @@ Rules:
   revision cannot double-count.
 - Gap tests keep their existing `select distinct` step and must **not** add `revision` to
   `partition_columns`. A duplicate revision sharing a date must not be reported as a gap.
+- `silver_iex_dam.interval_start_ist`'s plain `unique` test becomes revision-aware, e.g.
+  `unique_combination_of_columns` on `[interval_start_ist, revision]`.
 - `dbt_utils.equal_rowcount` against staging remains attached.
 
 Reviewer criterion:
@@ -365,16 +390,20 @@ Reviewer criterion:
 - **IEX publish is a documented assumption.** `delivery_date - 1 day 13:00 IST`, matching the
   day-ahead gate close at `D-1 12:00` and the observed `D-2` publication of `DAM(D-1)`.
   `published_source` makes the assumption visible rather than hiding it in prose.
-- **IEX state revisions are page-level in rev 1.** Per-date hashing is deferred. The known cost is
-  duplicate month rows in silver when a page is revised; there are no such revisions in the corpus
-  today.
+- **IEX state revisions are page-level in this spec.** Per-date hashing is deferred. The known cost
+  is duplicate month rows in silver when a page is revised; there are no such revisions in the
+  re-ingested corpus today.
 - **`revision` is the grain key, not `published_ist`.** Two synthetic IEX timestamps can collide by
   construction; the dense rank cannot. `published_ist` remains the as-of column for the follow-up.
+- **IEX revision order uses `first_ingested_at` as the tiebreaker.** Synthetic publish times are
+  identical by construction, so `(published_ist, sha256)` is hash order; the first-observation
+  clock restores chronological order and makes `is_latest_revision` select the live bytes.
 - **`is_latest_revision` is for analytics only.** It prevents double-counting in reconciliation and
   ad-hoc queries; it is not an as-of rule and must not be used by a future gold model.
-- **GRID is rebuilt from the catalogue; IEX is migrated offline.** GRID has a real missing
-  revision that only a refetch recovers. IEX has no revision to recover and its bytes already
-  exist, so moving files is enough.
+- **Every source is rebuilt by clean re-ingest.** No archive is migrated: the IEX/IEX state
+  archives are manual-test churn, not publisher revisions, so they are discarded. The re-ingest
+  also rewrites the manifest, because the historical IEX `sha256` values were computed under an
+  older hashing definition and no longer match the bytes.
 - **The daily ingest gains a tail refresh.** A revision published after the first fetch is
   invisible to a missing-only cron; three days is the window. `--refresh` still means the whole
   requested range.
@@ -390,7 +419,7 @@ Reviewer criterion:
   measurement. `published_source` is the hook for replacing it with a real tail-refresh log.
 - **IEX state per-date revisions.** If a DSM correction ever lands mid-month, page-level
   duplication becomes a real cost; the fix is to hash each delivery date's row set at parse time.
-- **Same-content republication.** Rev 1 keeps the earliest `published_ist` for a sha; a later
+- **Same-content republication.** This spec keeps the earliest `published_ist` for a sha; a later
   identical re-listing does not create a new as-of revision. If IEX ever re-publishes identical
   bytes after a correction, this rule must be revisited.
 - **`2026-10-06` GRID remains missing.** The silver warning stays; it is upstream's hole, not this
