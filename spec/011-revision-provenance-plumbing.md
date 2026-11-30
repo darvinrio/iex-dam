@@ -170,14 +170,14 @@ SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed (rev 3) | | Pending |
-| 1 | GRID ingest: per-date revision dirs, all catalogue entries, timestamps, tail refresh | | Pending |
-| 2 | IEX / IEX state ingest: revision layout, timestamps, tail refresh, clean re-ingest | | Pending |
-| 3a | GRID parse: one parquet per revision, provenance columns | | Pending |
-| 3b | IEX / IEX state parse: same columns, page-level revision | | Pending |
-| 4 | dbt staging: pass-through + revision-aware uniqueness | | Pending |
-| 5 | dbt silver: grain, `is_latest_revision`, existing tests migrated | | Pending |
-| 6 | New invariants, docs, clean rebuild | | Pending |
+| 0 | Spec reviewed and committed (rev 3) | `7acf499` | Committed |
+| 1 | GRID ingest: per-date revision dirs, all catalogue entries, timestamps, tail refresh | `8acfc06` | Committed |
+| 2 | IEX / IEX state ingest: revision layout, timestamps, tail refresh, clean re-ingest | `a65924f` | Committed |
+| 3a | GRID parse: one parquet per revision, provenance columns | `04ac273` | Committed |
+| 3b | IEX / IEX state parse: same columns, page-level revision | `04ac273` | Committed |
+| 4 | dbt staging: pass-through + revision-aware uniqueness | `97e85fa` | Committed |
+| 5 | dbt silver: grain, `is_latest_revision`, existing tests migrated | `1c27a3f` | Committed |
+| 6 | New invariants, docs, clean rebuild | `a8e439c` | Partially committed (macros + invariant tests; docs/clean-rebuild proof outstanding) |
 
 ### Task 1 — GRID ingest
 
