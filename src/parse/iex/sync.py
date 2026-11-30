@@ -72,13 +72,13 @@ def parse_range(
                 continue
             if action == "up to date":
                 unchanged += 1
-                logger.info(f"{day.isoformat()}: up to date")
+                logger.debug(f"{day.isoformat()}: up to date")
             elif action == "empty":
                 empty += 1
-                logger.info(f"{day.isoformat()}: would be empty (0 records)")
+                logger.warning(f"{day.isoformat()}: would be empty (0 records)")
             else:
                 written += 1
-                logger.info(f"{day.isoformat()}: would parse")
+                logger.warning(f"{day.isoformat()}: would parse")
             continue
 
         try:
