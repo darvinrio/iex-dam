@@ -476,4 +476,38 @@ one is reviewed and committed.
 | 0 | Spec reviewed and committed | c4ee117 | done |
 | 1 | One-date parse: A/B anchors + positional metrics + atomic parquet write | ac14aae | done |
 | 2 | Range parse: bronze date discovery + staleness/empty loop | fdd1ce6 | done |
-| 3 | CLI + `just grid-zonal-parse*` | | pending |
+| 3 | CLI + `just grid-zonal-parse*` | `d58023e` | done |
+
+## Completion
+
+Closed 2026-11-30. The design did not change after rev 1, so the revision table is unchanged.
+
+Verified against the live data that ships with this repo:
+
+- `data/silver/grid/zonal/` holds 91 parquets and **546 rows**, six per date, the count the spec
+  predicted.
+- `2026-10/2026-10-27.parquet` is `(6, 11)`: `delivery_date` is `Date`, the other ten columns are
+  `String`. Rows are `NR, WR, SR, ER, NER, TOTAL`; the `NR` row is
+  `('NR', '64789.0', '0.0', '1300.0', '142.8', '30.84', '211.33', '1.0', '66448.0')`, `TOTAL` has
+  `demand_met_mw == "219283.0"` / `energy_met_mu == "4865.17"`, and `ER` / `NER` keep
+  `wind_gen_mu == "-"` as text.
+- `source_file == "data/bronze/grid/2026-10/2026-10-27.xls"` and the parquet's `source_sha256`
+  equals `content_hash()` of the live bronze bytes.
+- A full `2026-08-01 … 2026-10-31` run ends `91 bronze files, 0 written, 91 unchanged, 0 empty,
+  0 failed`, with the one WARNING naming `2026-10-06` as missing bronze, exit 0. Re-running rewrote
+  nothing.
+- `just grid-zonal-parse 2026-09-01 2026-08-01` prints the usage error and exits 2 without writing.
+- `just grid-zonal-parse-gaps` on the populated window reports `91 unchanged` (all up to date) and
+  writes nothing; on a date with a bad workbook it reports that date as failed and exits 1 without
+  touching silver.
+- Replacing `2026-10-30.xls` with a non-`.xls` file and deleting its parquet makes that date log an
+  ERROR (`unreadable workbook … Expected BOF record`), write no parquet and exit 1, while the rest
+  of the range still parses; restoring the workbook rewrites exactly that date and the range returns
+  to 91 unchanged.
+
+Known deviation, accepted rather than fixed here: `parse/grid/zonal/{models,store,sync,cli}.py`
+duplicate their `parse/grid/state` counterparts, exactly as the spec decided; collapsing both into a
+shared `parse/grid/` module is the separate cleanup already listed under adjacent tasks.
+
+Out of scope as listed: the dbt `silver_staging` concat/cast, state/zonal joins, MOP_E1 and the
+other sheets, orchestration, README layer docs and tests.
