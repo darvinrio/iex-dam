@@ -490,4 +490,30 @@ one is reviewed and committed.
 | 0 | Spec reviewed and committed | `368a453` | done |
 | 1 | One-date parse: xlrd + header-anchored extract + region map + atomic parquet write | `6b13f96`, `d83e06b` | done |
 | 2 | Range parse: bronze date discovery + staleness/empty loop | `d84fccf` | done |
-| 3 | CLI + `just grid-state-parse*` | — | in review |
+| 3 | CLI + `just grid-state-parse*` | `a0cb7f1` | done |
+
+## Completion
+
+Closed 2026-11-30. The design did not change after rev 4, so the revision table is unchanged.
+
+Verified against the live data that ships with this repo:
+
+- `data/silver/grid/state/` holds 91 parquets and 3,608 rows (59 × 40 + 32 × 39), the count the
+  spec predicted.
+- `2026-10/2026-10-27.parquet` is `(39, 10)`, seven payload columns plus `region` / `source_file`
+  as `String` and `delivery_date` as `Date`; first row
+  `('Punjab', '8476.0', '0.0', '170.59', '95.81', '-2.33', '0.43', 'NR', 2026-10-27, …)`, last row
+  `Bulk Consumer_NER ISTS`.
+- A full `2026-08-01 … 2026-10-31` run ends `91 bronze files, 0 written, 91 unchanged, 0 empty,
+  0 failed`, with the one WARNING naming `2026-10-06` as missing bronze, exit 0. Parquet mtimes are
+  byte-for-byte unchanged across the rerun, so nothing was rewritten.
+- `2026-09-01 2026-08-01` prints the usage error and exits 2 without writing.
+- `--dry-run` lists the dates it would parse and touches nothing.
+
+Known deviation, recorded rather than fixed here: `parse/grid/state/cli.py` imports
+`configure_logging`, `default_end` and `parse_cli_date` from `ingest.grid.cli`, which duplicates the
+same helpers in `ingest.iex.cli`; the spec asked for them to be shared. Behaviour is correct, and
+collapsing the two copies is a separate cleanup across both ingest packages.
+
+Out of scope as listed: `grid/zonal`, the dbt `silver_staging` concat/cast, orchestration, README
+layer docs.
