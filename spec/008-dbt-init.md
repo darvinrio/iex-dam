@@ -440,4 +440,4 @@ previous one is reviewed and committed.
 | 1 | Skeleton + sources + `stg_iex_dam` | `5380bee` | committed |
 | 2 | `stg_iex_state_dam` | `fae2ed6` | committed |
 | 3 | `stg_grid_state` + `stg_grid_zonal` | `bcc9046` | committed |
-| 4 | Staging tests + `dbt-test` / `dbt-docs` | — | built, awaiting human review/commit |
+| 4 | Staging tests + `dbt-test` / `dbt-docs` | `f816e91` | committed |
