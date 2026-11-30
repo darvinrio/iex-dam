@@ -2,9 +2,10 @@
 
 Candidate dates are exactly the dates that have a live bronze file
 (``ingest.iex.sync.existing_dates``) inside the window. Missing bronze is ingest's
-concern, not parse's, so it is never a failure here. Each candidate is parsed
-independently: a failing date is recorded and does not stop the range, and a
-parquet whose stored bronze hash still matches is skipped.
+concern, not parse's, so it is never a failure here — but the dates with no live
+bronze file are reported as a WARNING when a range run starts. Each candidate is
+parsed independently: a failing date is recorded and does not stop the range, and
+a parquet whose stored bronze hash still matches is skipped.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from loguru import logger
 
 from ingest.iex.hashing import content_hash
 from ingest.iex.store import bronze_path
-from ingest.iex.sync import existing_dates
+from ingest.iex.sync import existing_dates, missing_dates
 from parse.iex.extract import extract_records
 from parse.iex.models import Failure, ParseError, ParseReport
 from parse.iex.parse import parse_day
@@ -56,6 +57,13 @@ def parse_range(
     """
     candidates = sorted(day for day in existing_dates() if start <= day <= end)
     logger.info(f"{len(candidates)} bronze files in range")
+
+    missing = missing_dates(start, end)
+    if missing:
+        logger.warning(
+            f"{len(missing)} bronze dates missing in range: "
+            + ", ".join(day.isoformat() for day in missing)
+        )
 
     written = 0
     unchanged = 0
