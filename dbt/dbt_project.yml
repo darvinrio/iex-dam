@@ -14,6 +14,12 @@ models:
       # re-parses and late bronze revisions. Deliberate exception to the
       # "derivations are views" convention.
       +materialized: table
+      # `dbt docs generate` only reads column descriptions out of the warehouse, so
+      # persist the yml onto the table: the catalog is the reviewable artifact and an
+      # undescribed column must be visible there, not just in the manifest.
+      +persist_docs:
+        relation: true
+        columns: true
 
 seeds:
   transform:

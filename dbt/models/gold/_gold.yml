@@ -1,0 +1,197 @@
+version: 2
+
+models:
+  - name: gold_mcp_features
+    description: >
+      National IEX DAM feature table for the per-block MCP prediction task, one row per
+      `(delivery_date, time_period)` = 8 832 rows over 92 dates. The label is the national
+      day-ahead clearing for delivery day D; every feature is cut at the **D-1 12:00 IST**
+      day-ahead gate closure, selected by `published_ist` and never by `is_latest_revision`.
+      DAM features come from reference day D-1 (same block), GRID state features from D-2
+      (same block, broadcast over the day). All rows are kept: a missing source leaves its
+      columns NULL and `is_complete` FALSE rather than deleting the block. Materialised as a
+      table so the training snapshot survives silver re-parses and late bronze revisions.
+      Scope is the table only — no model, no feature selection, no holiday calendar.
+    data_tests:
+      # One row exactly per block.
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [delivery_date, time_period]
+      # Every delivery date carries all 96 periods, never 95.
+      - rows_per_group_between:
+          arguments:
+            group_by_columns: [delivery_date]
+            min_rows: 96
+            max_rows: 96
+      # The 15-minute grid is intact end to end.
+      - no_gaps:
+          arguments:
+            timestamp_column: interval_start_ist
+            gap_seconds: 900
+      # The GRID lag is two calendar days, not two rows.
+      - dbt_utils.expression_is_true:
+          name: grid_lag_is_calendar_days
+          arguments:
+            expression: "grid_date_d2 = delivery_date - interval 2 day"
+      # The as-of rule cannot be violated by a row flagged complete. Written as a
+      # NULL-safe implication (`not is_complete or ...`) rather than a `where
+      # is_complete`, because dbt_utils' expression_is_true 1.4.1 has no row filter.
+      # Both sides are coalesced: a deliberately forced `is_complete = true` on a date
+      # with no GRID page must fail, and a bare NULL comparison would slip through.
+      - dbt_utils.expression_is_true:
+          name: complete_rows_are_knowable
+          arguments:
+            expression: >
+              not coalesce(is_complete, false)
+              or coalesce(grid_published_ist <= decided_at_ist, false)
+      # The censoring flag cannot drift from the label.
+      - dbt_utils.expression_is_true:
+          name: is_capped_matches_price_cap
+          arguments:
+            expression: "is_capped = (mcp_rs_mwh >= 10000)"
+      - dbt_utils.expression_is_true:
+          name: mcp_is_non_negative
+          arguments:
+            expression: "mcp_rs_mwh >= 0"
+    columns:
+      - name: delivery_date
+        description: >
+          Delivery day D — the target day, taken from the label spine (`silver_iex_dam`).
+          Not the reference day of any feature; those are the `_d1` / `_d2` columns.
+        data_tests: [not_null]
+      - name: time_period
+        description: >
+          Canonical `HH:MM-HH:MM` block label, e.g. `18:00-18:15`. The block join key for
+          every feature; features are never matched by nearest timestamp or row order.
+        data_tests: [not_null]
+      - name: interval_start_ist
+        description: >
+          Naive IST wall clock of the block start: `delivery_date` + the start of
+          `time_period`. Never carries a zone or offset in the type.
+        data_tests: [not_null]
+      - name: period_index
+        description: >
+          1-based block number within the delivery day, 1–96; `1` is `00:00-00:15` and `96`
+          is `23:45-24:00`. Derived from `interval_start_ist` (`hour * 4 + minute / 15 + 1`),
+          so it stays aligned with the timestamp grid rather than with row order.
+        data_tests: [not_null]
+      - name: mcv_mwh
+        description: >
+          Market clearing volume for delivery day D, in MWh. A **companion to the label, not
+          a feature**: IEX publishes it at D-1 13:00 alongside the price, i.e. one hour after
+          the gate closes.
+      - name: mcp_rs_mwh
+        description: >
+          Market clearing price for delivery day D, in Rs/MWh — **the prediction target**.
+          Always present (the label spine defines the rows); 46 % of blocks sit at the
+          10 000 Rs/MWh cap. Gold carries the label untransformed.
+        data_tests: [not_null]
+      - name: is_capped
+        description: >
+          TRUE when `mcp_rs_mwh >= 10000`, the IEX price cap. Carried so the modelling step
+          can treat the label as censored or model it two-stage; gold itself does not.
+      - name: national_mcv_d1_mwh
+        description: >
+          National DAM market clearing volume for reference day D-1, same `time_period`, in
+          MWh. The persistence baseline for day-D volume.
+      - name: national_mcp_d1_rs_mwh
+        description: >
+          National DAM clearing price for reference day D-1, same `time_period`, in Rs/MWh.
+          The single strongest predictor of day-D MCP; NULL only on `2026-08-01`, where no
+          D-1 exists inside the corpus.
+      - name: tamil_nadu_price_d1_rs_mwh
+        description: >
+          Tamil Nadu (S2) state DSM price for D-1, same block, in Rs/MWh. **Collinear with the
+          Kerala and Karnataka price columns** — all three reproduce one series in all 8 832
+          blocks — and equal to the national MCP in ~92 % of blocks. Kept to document the
+          source; the three states carry distinct information only through cleared volume and
+          GRID.
+      - name: tamil_nadu_buy_d1_mwh
+        description: >
+          Tamil Nadu cleared buy volume for D-1, same block, in MWh. Mean 25.0 MWh — genuinely
+          distinct from Kerala and Karnataka.
+      - name: tamil_nadu_sell_d1_mwh
+        description: >
+          Tamil Nadu cleared sell volume for D-1, same block, in MWh. Mean 180.8 MWh.
+      - name: kerala_price_d1_rs_mwh
+        description: >
+          Kerala (S3) state DSM price for D-1, same block, in Rs/MWh. Collinear with Tamil
+          Nadu and Karnataka; see `tamil_nadu_price_d1_rs_mwh`.
+      - name: kerala_buy_d1_mwh
+        description: >
+          Kerala cleared buy volume for D-1, same block, in MWh. Mean 21.4 MWh.
+      - name: kerala_sell_d1_mwh
+        description: >
+          Kerala cleared sell volume for D-1, same block, in MWh. Mean 2.2 MWh.
+      - name: karnataka_price_d1_rs_mwh
+        description: >
+          Karnataka (S1) state DSM price for D-1, same block, in Rs/MWh. Collinear with Tamil
+          Nadu and Kerala; see `tamil_nadu_price_d1_rs_mwh`.
+      - name: karnataka_buy_d1_mwh
+        description: >
+          Karnataka cleared buy volume for D-1, same block, in MWh. Mean 783.2 MWh — an order
+          of magnitude above the other two states.
+      - name: karnataka_sell_d1_mwh
+        description: >
+          Karnataka cleared sell volume for D-1, same block, in MWh. Mean 75.0 MWh.
+      - name: tamil_nadu_energy_met_d2_mwh
+        description: >
+          Tamil Nadu energy met on GRID reference day D-2, in MWh (`energy_met_mu` x 1000).
+          A daily quantity broadcast verbatim over all 96 blocks of the delivery day.
+      - name: tamil_nadu_energy_required_d2_mwh
+        description: >
+          Tamil Nadu energy required on D-2, in MWh: `energy_met + energy_shortage`. GRID
+          publishes no literal "energy required" column, so this is derived, not sourced.
+      - name: tamil_nadu_energy_shortage_d2_mwh
+        description: >
+          Tamil Nadu energy shortage on D-2, in MWh (`energy_shortage_mu` x 1000). Zero on
+          every date in the current corpus.
+      - name: kerala_energy_met_d2_mwh
+        description: >
+          Kerala energy met on GRID reference day D-2, in MWh. Daily, broadcast over the
+          day's 96 blocks.
+      - name: kerala_energy_required_d2_mwh
+        description: >
+          Kerala energy required on D-2, in MWh: `energy_met + energy_shortage`.
+      - name: kerala_energy_shortage_d2_mwh
+        description: >
+          Kerala energy shortage on D-2, in MWh.
+      - name: karnataka_energy_met_d2_mwh
+        description: >
+          Karnataka energy met on GRID reference day D-2, in MWh. Daily, broadcast over the
+          day's 96 blocks.
+      - name: karnataka_energy_required_d2_mwh
+        description: >
+          Karnataka energy required on D-2, in MWh: `energy_met + energy_shortage`.
+      - name: karnataka_energy_shortage_d2_mwh
+        description: >
+          Karnataka energy shortage on D-2, in MWh.
+      - name: decided_at_ist
+        description: >
+          The gate this row was cut at: `delivery_date - 1 day + 12 hours`, naive IST. Every
+          as-of filter in the model is expressed against it, and a feature is knowable only
+          when its publish instant is at or before it.
+        data_tests: [not_null]
+      - name: grid_date_d2
+        description: >
+          Reference day the GRID block was drawn from: `delivery_date - 2`, a calendar lag.
+          Populated on every row, including rows where no GRID revision was knowable.
+      - name: grid_published_ist
+        description: >
+          Publish instant of the GRID D-2 revision actually used, from the catalogue
+          `ModifiedOn`. NULL when no revision of that day was knowable at the cutoff. GRID
+          pages are per-date files covering every entity, so the three states share one
+          instant; the column takes the max over them.
+      - name: is_grid_available
+        description: >
+          TRUE only when `grid_published_ist <= decided_at_ist`. Approaches where exactly one
+          of the 14 blocked dates failed. Coalesced to FALSE rather than left NULL, so the
+          column is a real two-valued boolean for a missing page.
+      - name: is_complete
+        description: >
+          TRUE only when everything a model may see at D-1 12:00 is actually present: the
+          label, both national D-1 features, all nine state D-1 columns, all nine GRID D-2
+          columns, and `is_grid_available`. Fails on 14 of 92 dates (1 344 of 8 832 rows):
+          the two burn-in dates and 12 dates whose GRID D-2 page published after the cutoff.
+          Deliberately not pinned to a row count by a test — a pinned 7 488 would be a data
+          snapshot, so training selects on this flag while serving keeps full parity.
