@@ -142,16 +142,3 @@ def parse_date(day: date, *, refresh: bool = False) -> FileResult:
         rows=frame.height,
         sha256=plan.sha,
     )
-
-
-# Temporary single-date entrypoint for Task 1 verification; Task 3 replaces it
-# with ``python -m parse.grid.state``.
-if __name__ == "__main__":
-    import sys
-
-    from ingest.grid.cli import configure_logging, parse_cli_date
-
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: python -m parse.grid.state.parse YYYY-MM-DD")
-    configure_logging()
-    print(parse_date(parse_cli_date(sys.argv[1])))

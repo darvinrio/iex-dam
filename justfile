@@ -65,6 +65,31 @@ grid-gaps start="2026-08-01" end="2026-10-31":
     # check range for grid data gaps
     uv run --directory src python -m ingest.grid {{start}} {{end}} --dry-run
 
+# GRID-INDIA NLDC daily PSP parse of the bronze layer into per-date silver parquet.
+#
+# Same one-code-path split as the ingest and the IEX parsers:
+# `grid-state-parse` is the daily run (today in IST), `grid-state-parse-backfill` /
+# `-refresh` are the same sync over an explicit range, `grid-state-parse-gaps`
+# reports without writing. All are gap- and hash-driven, safe to re-run.
+# `start`/`end` default to empty so Python's own defaults (2026-08-01 .. today in
+# IST) apply.
+
+grid-state-parse start="" end="":
+    # parse every stale or missing live bronze delivery date since last update
+    uv run --directory src python -m parse.grid.state {{start}} {{end}}
+
+grid-state-parse-backfill start="2026-08-01" end="2026-10-31":
+    # parse bronze dates between range, skips dates already up to date
+    uv run --directory src python -m parse.grid.state {{start}} {{end}}
+
+grid-state-parse-refresh start="2026-08-01" end="2026-10-31":
+    # re-parse every date in range regardless of stored hash
+    uv run --directory src python -m parse.grid.state {{start}} {{end}} --refresh
+
+grid-state-parse-gaps start="2026-08-01" end="2026-10-31":
+    # report dates that would be parsed, writes nothing
+    uv run --directory src python -m parse.grid.state {{start}} {{end}} --dry-run
+
 # IEX state-wise DSM ingest into the root bronze layer.
 #
 # Same one-code-path split as IEX/grid: `iex-state-ingest` is the daily cron

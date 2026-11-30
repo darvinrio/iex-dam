@@ -487,7 +487,7 @@ one is reviewed and committed.
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed | — | pending |
-| 1 | One-date parse: xlrd + header-anchored extract + region map + atomic parquet write | — | pending |
-| 2 | Range parse: bronze date discovery + staleness/empty loop | — | pending |
-| 3 | CLI + `just grid-state-parse*` | — | pending |
+| 0 | Spec reviewed and committed | `368a453` | done |
+| 1 | One-date parse: xlrd + header-anchored extract + region map + atomic parquet write | `6b13f96`, `d83e06b` | done |
+| 2 | Range parse: bronze date discovery + staleness/empty loop | `d84fccf` | done |
+| 3 | CLI + `just grid-state-parse*` | — | in review |
