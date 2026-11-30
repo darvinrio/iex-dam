@@ -87,6 +87,16 @@ models:
       - dbt_utils.equal_rowcount:
           arguments:
             compare_model: "{{ ref('stg_iex_dam') }}"
+      - dense_revision_rank:
+          arguments:
+            partition_columns: [delivery_date]
+      - single_latest_revision:
+          arguments:
+            partition_columns: [delivery_date, time_period]
+      - dbt_utils.expression_is_true:
+          name: assumed_publish_is_d_minus_1_13_00
+          arguments:
+            expression: "published_source <> 'assumed' or published_ist = delivery_date - interval 1 day + interval 13 hour"
     columns:
       - name: delivery_date
         description: Delivery date in IST (passthrough).
@@ -181,6 +191,16 @@ models:
       - dbt_utils.equal_rowcount:
           arguments:
             compare_model: "{{ ref('stg_iex_state_dam') }}"
+      - dense_revision_rank:
+          arguments:
+            partition_columns: [delivery_date, state_raw]
+      - single_latest_revision:
+          arguments:
+            partition_columns: [delivery_date, state_raw, time_period]
+      - dbt_utils.expression_is_true:
+          name: assumed_publish_is_d_minus_1_13_00
+          arguments:
+            expression: "published_source <> 'assumed' or published_ist = delivery_date - interval 1 day + interval 13 hour"
     columns:
       - name: delivery_date
         description: Delivery date in IST (passthrough).
@@ -289,6 +309,16 @@ models:
       - dbt_utils.equal_rowcount:
           arguments:
             compare_model: "{{ ref('stg_grid_state') }}"
+      - dense_revision_rank:
+          arguments:
+            partition_columns: [delivery_date]
+      - single_latest_revision:
+          arguments:
+            partition_columns: [delivery_date, state_raw]
+      - dbt_utils.expression_is_true:
+          name: published_after_delivery_date
+          arguments:
+            expression: "published_ist > delivery_date"
     columns:
       - name: delivery_date
         description: Delivery date (already DATE in the source).
@@ -407,6 +437,16 @@ models:
       - dbt_utils.equal_rowcount:
           arguments:
             compare_model: "{{ ref('stg_grid_zonal') }}"
+      - dense_revision_rank:
+          arguments:
+            partition_columns: [delivery_date]
+      - single_latest_revision:
+          arguments:
+            partition_columns: [delivery_date, grid_region]
+      - dbt_utils.expression_is_true:
+          name: published_after_delivery_date
+          arguments:
+            expression: "published_ist > delivery_date"
     columns:
       - name: delivery_date
         description: Delivery date (already DATE in the source).
