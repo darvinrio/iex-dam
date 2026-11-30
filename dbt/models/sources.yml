@@ -12,3 +12,8 @@ sources:
         description: IEX day-ahead market clearing, one row per delivery date and 15-minute period.
         config:
           external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/iex/*/*.parquet', union_by_name=true)"
+
+      - name: iex_state_dam
+        description: IEX state-wise DSM clearing, one row per delivery date, state and 15-minute period.
+        config:
+          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/iex_state/DAM/*/*.parquet', union_by_name=true)"

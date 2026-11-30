@@ -161,8 +161,13 @@ sources:
     tables:
       - name: iex_dam
         config:
-          external_location: "read_parquet('{{ var('silver_root') }}/iex/*/*.parquet', union_by_name=true)"
+          external_location: "read_parquet('{{ env_var('SILVER_ROOT') }}/iex/*/*.parquet', union_by_name=true)"
 ```
+
+`env_var`, not `var`: dbt-duckdb runs `str.format(name=...)` over `external_location` for its
+`{name}` templating, which turns the surviving `{{ var('silver_root') }}` into literal braces and
+DuckDB fails with a syntax error. `vars.silver_root` therefore exists only for SQL-side use, and
+`sources.yml` reads the environment directly.
 
 `stg_iex_dam.sql`:
 
@@ -235,8 +240,9 @@ dbt-docs:
 
 Human reviewer criterion:
 
-- `just dbt-deps` creates `dbt/.venv` and `data/silver_gold/`; `uv run --directory dbt dbt --version
-  --profiles-dir .` reports `dbt-duckdb` 1.11.x.
+- `just dbt-deps` creates `dbt/.venv` and `data/silver_gold/`; `uv run --directory dbt dbt --version`
+  reports `dbt-duckdb` 1.11.x on dbt-core 1.12.x. (`--profiles-dir` is a subcommand option in dbt
+  1.12, not a group option, so it cannot be combined with `--version`.)
 - `just dbt-build` exits 0 and `data/silver_gold/iex.duckdb` exists.
 - From the **repo root** (this is the check that proves the views are portable):
   `duckdb data/silver_gold/iex.duckdb -c "select count(*) from stg_iex_dam"` → **8 832**.
@@ -406,8 +412,8 @@ previous one is reviewed and committed.
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed (rev 1 `10743be`; rev 2 pending commit) | `10743be` | committed |
-| 1 | Skeleton + sources + `stg_iex_dam` | — | pending |
-| 2 | `stg_iex_state_dam` | — | pending |
+| 0 | Spec reviewed and committed (rev 1 `10743be`; rev 2 `a001dc8`) | `a001dc8` | committed |
+| 1 | Skeleton + sources + `stg_iex_dam` | `5380bee` | committed |
+| 2 | `stg_iex_state_dam` | — | built, awaiting human review/commit |
 | 3 | `stg_grid_state` + `stg_grid_zonal` | — | pending |
 | 4 | Staging tests + `dbt-test` / `dbt-docs` | — | pending |
