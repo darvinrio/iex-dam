@@ -1,7 +1,7 @@
 {{ config(materialized='table') }}
 
 -- One row per (delivery_date, time_period). The label is the national IEX DAM
--- clearing for delivery day D; features are lagged under the uniform D-1 12:00
+-- clearing for delivery day D; features are lagged under the uniform D-1 11:00
 -- IST as-of rule (spec 012).
 --
 -- Label: newest stored revision per block. A day-D result is publishable only
@@ -10,8 +10,8 @@
 --
 -- Features: for target day D, a feature is drawn from reference day R (D-1 for
 -- DAM, D-2 for GRID) using the newest revision whose `published_ist` is at or
--- before D-1 12:00. For both DAM lags R = D-1, so that cutoff is exactly
--- `R 12:00` and can be filtered on the reference row itself. Never
+-- before D-1 11:00. For both DAM lags R = D-1, so that cutoff is exactly
+-- `R 11:00` and can be filtered on the reference row itself. Never
 -- `is_latest_revision`.
 
 with label_src as (
@@ -43,7 +43,7 @@ with label_src as (
 ),
 
 -- National DAM at R = D-1, same block. Published at R-1 13:00 (assumed), so it
--- is always knowable at the R 12:00 cutoff; the filter only guards revisions.
+-- is always knowable at the R 11:00 cutoff; the filter only guards revisions.
 national_d1 as (
 
     select
@@ -59,7 +59,7 @@ national_d1 as (
                 order by published_ist desc, revision desc
             ) as revision_rank
         from {{ ref('silver_iex_dam') }}
-        where published_ist <= delivery_date::timestamp + interval 12 hour
+        where published_ist <= delivery_date::timestamp + interval 11 hour
     )
     where revision_rank = 1
 
@@ -89,14 +89,14 @@ state_d1 as (
             ) as revision_rank
         from {{ ref('silver_iex_state_dam') }}
         where state_canonical in ('Tamil Nadu', 'Kerala', 'Karnataka')
-          and published_ist <= delivery_date::timestamp + interval 12 hour
+          and published_ist <= delivery_date::timestamp + interval 11 hour
     )
     where revision_rank = 1
     group by delivery_date, time_period
 
 ),
 
--- GRID state at R = D-2, knowable at D-1 12:00 = R + 1 day 12 hours. One page
+-- GRID state at R = D-2, knowable at D-1 11:00 = R + 1 day 11 hours. One page
 -- covers every entity, so `published_ist` is identical across the three states
 -- for a given revision; `max` collapses it without guessing. Collapsed to one
 -- row per date and broadcast across that day's 96 blocks.
@@ -126,7 +126,7 @@ grid_d2 as (
         from {{ ref('silver_grid_state') }}
         where state_canonical in ('Tamil Nadu', 'Kerala', 'Karnataka')
           and is_state
-          and published_ist <= delivery_date::timestamp + interval 1 day + interval 12 hour
+          and published_ist <= delivery_date::timestamp + interval 1 day + interval 11 hour
     )
     where revision_rank = 1
     group by delivery_date
