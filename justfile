@@ -168,9 +168,12 @@ iex-state-parse-gaps start="2026-08-01" end="2026-10-31":
 # never the stale ~/.dbt/profiles.yml.
 
 dbt-deps:
-    # create the warehouse dir and sync the dbt venv
+    # create the warehouse dir, sync the dbt venv and fetch packages.
+    # Run once per checkout: staging tests reference dbt_utils, so `dbt parse`
+    # fails until dbt/package-lock.yml has been resolved.
     mkdir -p data/silver_gold
     uv sync --directory dbt
+    uv run --directory dbt dbt deps
 
 dbt-build:
     # build models and run tests

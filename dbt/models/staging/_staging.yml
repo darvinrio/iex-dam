@@ -1,0 +1,94 @@
+version: 2
+
+models:
+  - name: stg_iex_dam
+    description: >
+      IEX day-ahead market clearing, concatenated over every silver parquet file. One row per
+      delivery date and 15-minute period. Measures are try_cast to DOUBLE; the payload `date`
+      column is dropped in favour of the authoritative `delivery_date`.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [delivery_date, time_period]
+    columns:
+      - name: delivery_date
+        description: Delivery date of the cleared period (DATE).
+        data_tests: [not_null]
+      - name: time_period
+        description: 15-minute block, source format `00:00 - 00:15`.
+        data_tests: [not_null]
+      - name: mcp
+        description: Market clearing price (Rs/MWh).
+        data_tests: [not_null]
+      - name: mcv
+        description: Market clearing volume (MW).
+        data_tests: [not_null]
+
+  - name: stg_iex_state_dam
+    description: >
+      IEX state-wise DSM clearing, concatenated over every silver parquet file. One row per
+      delivery date, state and 15-minute period. This is the only tree whose delivery_date
+      arrives as text and is parsed here.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [delivery_date, state, time_period]
+    columns:
+      - name: delivery_date
+        description: Delivery date, parsed from the source `DD/MM/YYYY` text.
+        data_tests: [not_null]
+      - name: state
+        description: State / bid area name, verbatim from the source.
+        data_tests: [not_null]
+      - name: time_period
+        description: 15-minute block, source format `00:00-00:15` (spacing differs from iex).
+        data_tests: [not_null]
+      - name: price_rs_mwh
+        description: DSM clearing price (Rs/MWh).
+        data_tests: [not_null]
+
+  - name: stg_grid_state
+    description: >
+      GRID-INDIA state-wise power supply position. One row per delivery date and entity. All 45
+      entities are kept verbatim, including non-state ones (DVC, BALCO, Bulk Consumer_* ISTS);
+      filtering the state universe is gold's job.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [delivery_date, state]
+    columns:
+      - name: delivery_date
+        description: Delivery date (already DATE in silver).
+        data_tests: [not_null]
+      - name: state
+        description: Entity name as reported (may be a non-state entity).
+        data_tests: [not_null]
+      - name: region
+        description: Grid region of the entity.
+        data_tests: [not_null]
+      - name: energy_met_mu
+        description: Energy met (MU).
+        data_tests: [not_null]
+
+  - name: stg_grid_zonal
+    description: >
+      GRID-INDIA regional power supply position. One row per delivery date and region, including
+      the redundant `region = 'TOTAL'` aggregate row. Excluding TOTAL is gold's job.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [delivery_date, region]
+    columns:
+      - name: delivery_date
+        description: Delivery date (already DATE in silver).
+        data_tests: [not_null]
+      - name: region
+        description: Grid region, includes `TOTAL`.
+        data_tests: [not_null]
+      - name: demand_met_mw
+        description: Demand met (MW).
+        data_tests: [not_null]
+      - name: wind_gen_mu
+        description: >
+          Wind generation (MU). Deliberately nullable and not tested: NLDC reports `-` for ER and
+          NER on every date (182 of 546 rows), which lands as NULL.
