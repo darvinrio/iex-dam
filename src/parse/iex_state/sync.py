@@ -90,7 +90,7 @@ def parse_range(
                 continue
             if status == "unchanged":
                 unchanged += 1
-                logger.info(f"{month} {state}: up to date")
+                logger.debug(f"{month} {state}: up to date")
             elif status == "empty":
                 empty += 1
                 logger.info(f"{month} {state}: would be empty (0 rows)")
@@ -108,11 +108,13 @@ def parse_range(
 
         if result.status == "written":
             written += 1
+            logger.info(f"{month} {state}: written")
         elif result.status == "unchanged":
             unchanged += 1
+            logger.debug(f"{month} {state}: unchanged")
         else:
             empty += 1
-        logger.info(f"{month} {state}: {result.status}")
+            logger.info(f"{month} {state}: empty")
 
     return ParseReport(
         files=len(candidates),
