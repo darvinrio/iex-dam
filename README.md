@@ -64,17 +64,17 @@ flowchart TB
     html["IEX State: HTML"] -->|ingest/iex_state| b_html[("bronze/<br/>iex_state")]
     rsc["IEX: RSC"] -->|ingest/iex| b_rsc[("bronze/<br/>iex")]
 
-    b_xls -->|parse/grid| p_xls[("silver_staging/<br/>grid")]
-    b_html -->|parse/iex_state| p_html[("silver_staging/<br/>iex_state")]
+    b_xls -->|"parse/grid <br>(using xlrd)"| p_xls[("silver_staging/<br/>grid")]
+    b_html -->|"parse/iex_state <br>(using selectolax)"| p_html[("silver_staging/<br/>iex_state")]
     b_rsc -->|parse/iex| p_rsc[("silver_staging/<br/>iex")]
 
-    p_xls -->|"dbt: normalize"| s_xls[("dbt/silver/<br>grid")]
-    p_html -->|"dbt: normalize"| s_html[("dbt/silver/<br>iex_state")]
-    p_rsc -->|"dbt: normalize"| s_rsc[("dbt/silver/<br>iex")]
+    p_xls -->|"normalize,<br> tests"| s_xls[("dbt/silver/<br>grid")]
+    p_html -->|"normalize,<br> tests"| s_html[("dbt/silver/<br>iex_state")]
+    p_rsc -->|"normalize,<br> tests"| s_rsc[("dbt/silver/<br>iex")]
     
-    s_xls -->|"dbt: combine features"| gold[("dbt/gold/mcp")]
-    s_html -->|"dbt: combine features"| gold[("dbt/gold/mcp")]
-    s_rsc -->|"dbt: combine features"| gold[("dbt/gold/mcp")]
+    s_xls -->|"combine features"| gold[("dbt/gold/mcp")]
+    s_html -->|"combine features"| gold[("dbt/gold/mcp")]
+    s_rsc -->|"combine features"| gold[("dbt/gold/mcp")]
 
     classDef python fill:#3776ab,stroke:#1e4f78,color:#fff
     classDef dbt fill:#ff694b,stroke:#b8412a,color:#fff
