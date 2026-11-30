@@ -94,25 +94,3 @@ def parse_day(day: date, *, refresh: bool = False) -> FileResult:
         rows=frame.height,
         sha256=sha,
     )
-
-
-if __name__ == "__main__":
-    # Temporary single-date entrypoint for Task 1 verification; removed in Task 3.
-    import argparse
-    import sys
-
-    from ingest.iex.cli import configure_logging, parse_cli_date
-
-    configure_logging()
-    parser = argparse.ArgumentParser(prog="python -m parse.iex.parse")
-    parser.add_argument("date", metavar="DATE", help="delivery date, YYYY-MM-DD")
-    args = parser.parse_args()
-
-    try:
-        result = parse_day(parse_cli_date(args.date))
-    except ParseError as exc:
-        logger.error(str(exc))
-        raise SystemExit(1) from exc
-
-    logger.info(f"{result.status}: {result.rows} rows")
-    sys.exit(0)

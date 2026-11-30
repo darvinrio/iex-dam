@@ -102,34 +102,3 @@ def parse_range(
         empty=empty,
         failed=failed,
     )
-
-
-if __name__ == "__main__":
-    # Temporary range entrypoint for Task 2 verification; removed in Task 3.
-    import argparse
-    import sys
-
-    from ingest.iex.cli import configure_logging, parse_cli_date
-
-    configure_logging()
-    parser = argparse.ArgumentParser(prog="python -m parse.iex.sync")
-    parser.add_argument("start", metavar="START", help="first delivery date, YYYY-MM-DD")
-    parser.add_argument("end", metavar="END", nargs="?", help="last delivery date, YYYY-MM-DD")
-    parser.add_argument("--refresh", action="store_true", help="re-parse every date in range")
-    parser.add_argument("--dry-run", action="store_true", help="report actions, write nothing")
-    args = parser.parse_args()
-
-    start = parse_cli_date(args.start)
-    end = parse_cli_date(args.end) if args.end else start
-    if start > end:
-        parser.error(f"start {start.isoformat()} is after end {end.isoformat()}")
-
-    report = parse_range(start, end, refresh=args.refresh, dry_run=args.dry_run)
-    logger.info(
-        f"{report.files} bronze files, {report.written} written, "
-        f"{report.unchanged} unchanged, {report.empty} empty, "
-        f"{len(report.failed)} failed" + (" (dry run)" if args.dry_run else "")
-    )
-    for failure in report.failed:
-        logger.error(failure.reason)
-    sys.exit(1 if report.failed else 0)
