@@ -117,6 +117,7 @@ flowchart TB
 - All Energy units are standardized to `MWh` 
   - 1MU = 1000 MWh 
   - 1 MW in 15 min range = 0.25 MWh
+- `Energy Required` is computed as `Energy Met + Energy shortfall` - This is reviewed by summing `Energy Met + Energy shortfall` on a monthly timeframe, and comparing it with Grid Monthly report. Comparison suggests, [Energy required calculation matches the explicity Energy required value in the Monthly Report, when accounted for rounding. However, certain states like Assam have double the expected value on August. Currently this is ignored for simplicity sake](docs/ai_report/energy_requirement_reconciliation.md)
 - Published timestamp act as gate for which revision is used for building features. 
 - Every silver model has the following metadata to trackback the values
   ```sql
