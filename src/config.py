@@ -74,6 +74,7 @@ def _number(dotted: str, key: str) -> float:
 
 DATA_DIR = _repo_path("paths", "data_dir")
 BRONZE_DIR = _repo_path("paths", "bronze_dir")
+SILVER_DIR = _repo_path("paths", "silver_dir")
 
 IEX_TIMEOUT_SECONDS = _number("ingest.iex", "timeout_seconds")
 GRID_TIMEOUT_SECONDS = _number("ingest.grid", "timeout_seconds")

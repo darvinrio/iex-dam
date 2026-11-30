@@ -7,6 +7,7 @@ dependencies = [
     "httpx>=0.28",
     "loguru>=0.7",
     "msgspec>=0.19",
+    "polars>=1.19",
 ]
 
 # This is a scripts project, not an installable package: `uv run --directory src

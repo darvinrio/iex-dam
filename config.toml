@@ -1,6 +1,7 @@
 [paths]
 data_dir   = "data"
 bronze_dir = "data/bronze"
+silver_dir = "data/silver"
 
 [ingest.iex]
 timeout_seconds = 30
