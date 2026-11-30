@@ -264,7 +264,8 @@ models:
 
   - name: silver_grid_state
     description: >
-      GRID-INDIA state-wise power supply position, one row per `(state_raw, delivery_date)`.
+      GRID-INDIA state-wise power supply position, one row per
+      `(state_raw, delivery_date, revision)`.
       Derivation only: every MU measure is converted to MWh, and the seed's canonical label,
       entity kind, state flag and `grid_region` are attached. The source `region` column is
       replaced by the seed's `grid_region`. All 45 entities are kept, including the 12
@@ -376,7 +377,8 @@ models:
 
   - name: silver_grid_zonal
     description: >
-      GRID-INDIA regional power supply position, one row per `(grid_region, delivery_date)`.
+      GRID-INDIA regional power supply position, one row per
+      `(grid_region, delivery_date, revision)`.
       Derivation only: every MU measure is converted to MWh and the redundant `region = 'TOTAL'`
       aggregate row is kept but labelled with `is_total`, because excluding it is gold's job.
       This tree carries no state or entity, so no seed join happens here.
