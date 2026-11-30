@@ -265,8 +265,8 @@ SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .
 |---|---|---|---|
 | 0 | Spec reviewed and committed (rev 1, rev 2) | `42c6e94` (rev 1), `f944185` (rev 2) | Done |
 | 1 | State alias seed + seed tests | `f944185` | Done |
-| 2 | `silver_iex_dam` | | Done, awaiting commit |
-| 3 | `silver_iex_state_dam` | | |
+| 2 | `silver_iex_dam` | `e038237` | Done |
+| 3 | `silver_iex_state_dam` | | Done, awaiting commit |
 | 4 | `silver_grid_state` | | |
 | 5 | `silver_grid_zonal` | | |
 | 6 | Singular quality tests | | |

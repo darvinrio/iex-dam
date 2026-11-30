@@ -117,3 +117,69 @@ models:
         description: TRUE when the source `congestion` is `YES`.
       - name: source_file
         description: Bronze file the row was parsed from.
+
+  - name: silver_iex_state_dam
+    description: >
+      IEX state-wise DSM clearing, one row per `(state_raw, interval_start_ist)`. Derivation
+      only: interval timestamps from `delivery_date` + `time_period`, MW cleared volumes to
+      MWh over the 15-minute period, and the seed's canonical label + attributes attached.
+      No row merging: `Goa (South)`/`Goa (West)` and the two DNHDD halves stay as separate
+      rows that share a `state_canonical`. The source `month` column is dropped as fully
+      derivable from `delivery_date`.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [state_raw, interval_start_ist]
+    columns:
+      - name: delivery_date
+        description: Delivery date in IST (passthrough).
+        data_tests: [not_null]
+      - name: time_period
+        description: Canonical `HH:MM-HH:MM` string with any source spaces removed.
+        data_tests: [not_null]
+      - name: interval_start_ist
+        description: >
+          Naive IST wall clock: `delivery_date` + start of `time_period`. Never carries a zone
+          or offset in the type.
+        data_tests: [not_null]
+      - name: interval_end_ist
+        description: >
+          `interval_start_ist + 15 minutes`. Always derived this way, because the source's
+          `24:00` end cannot be parsed as a time.
+        data_tests: [not_null]
+      - name: state_raw
+        description: >
+          State / bid area name verbatim from the source. This is the grain key for the model
+          and the seed join key, so it is never normalised.
+        data_tests: [not_null]
+      - name: state_canonical
+        description: >
+          Single analysis label from the seed. 33 distinct values over the 35 raw names:
+          `Goa (South)`/`Goa (West)` both map to `Goa`, and the two DNHDD halves both map to
+          `DNHDD`.
+        data_tests: [not_null]
+      - name: entity_kind
+        description: From the seed; `state` or `union_territory` for this source.
+        data_tests: [not_null]
+      - name: is_state
+        description: From the seed. Always TRUE for this source, which only reports states/UTs.
+        data_tests: [not_null]
+      - name: grid_region
+        description: From the seed, not from the IEX source (which carries no region).
+        data_tests: [not_null]
+      - name: bid_area
+        description: Bid area code as reported (`S1`, `N2`, ...).
+      - name: cleared_buy_mwh
+        description: Cleared buy volume in MWh (`cleared_buy_mw` MW x 0.25).
+        data_tests: [not_null]
+      - name: cleared_sell_mwh
+        description: Cleared sell volume in MWh (`cleared_sell_mw` MW x 0.25).
+      - name: price_rs_mwh
+        description: DSM clearing price in Rs/MWh (passthrough).
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: source_file
+        description: Bronze file the row was parsed from.
