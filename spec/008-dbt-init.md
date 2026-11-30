@@ -1,6 +1,6 @@
 # dbt Staging Layer (`dbt init`)
 
-**Spec revision: 2** — see [Spec revisions](#spec-revisions).
+**Spec revision: 3** — see [Spec revisions](#spec-revisions).
 
 ## Spec revisions
 
@@ -8,6 +8,7 @@
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec: a uv-pinned `dbt-duckdb` project at `dbt/`, four external sources over the silver parquet trees, four typed staging views, staging tests and just targets. |
 | 2 | 2026-11-30 | Four corrections after verifying the spec against the data: (a) `grid_state` has **45** distinct states, not 39 — 39 is the *per-date* count; (b) `duckdb` must be pinned to `1.5.5` because `dbt-duckdb` allows `duckdb>=1.0` and 2.x writes storage format v69, which the installed CLI (v1.5.5) cannot open; (c) `silver_root` is resolved to an **absolute** path at build time via `env_var('SILVER_ROOT')`, because DuckDB freezes the glob text into the persisted view and relative paths break every query outside `dbt/`; (d) composite grain tests use `dbt_utils.unique_combination_of_columns`, since dbt-core ships only single-column `unique`. |
+| 3 | 2026-11-30 | Two data corrections found while building Task 3: (a) `grid_zonal.wind_gen_mu` is not populated — it is the literal `-` on all 182 NER/ER rows, so `try_cast` yields `NULL` and *not* zero nulls; (b) `grid_zonal.region = 'TOTAL'` is a redundant aggregate row (equals the sum of the five real regions) and `grid_state`'s 45 "states" include non-state entities (DVC, BALCO, AMNSIL, `Bulk Consumer_* ISTS`) — both are gold-layer filters, not staging filters; (c) `drawal_schedule_mu` is kept verbatim — `drawal` is the source reports' own term, not a truncation to standardise away. |
 
 ## Overall task
 
@@ -102,8 +103,16 @@ Column sets, verbatim from `describe`:
   `energy_met_mu`, `hydro_gen_mu`, `wind_gen_mu`, `solar_gen_mu`, `energy_shortage_mu`,
   `max_demand_met_mw`, `source_file`
 
-Verified today: every measure value in all four trees casts to `DOUBLE` with zero failures and
-zero nulls; every candidate grain key above is unique.
+Verified today: every measure value in all four trees casts to `DOUBLE` with zero failures; every
+candidate grain key above is unique. Nulls: none, except `grid_zonal.wind_gen_mu`, which is the
+literal `-` for **NER and ER** on every date (182 of 546 rows) and therefore lands as `NULL`. That
+is real source behaviour (NLDC does not report wind there), not a parse failure — Task 4 must not
+`not_null` it.
+
+Caveat for gold (not staging): `grid_zonal` carries a `region = 'TOTAL'` row per date that equals
+the sum of the five real regions, and `grid_state`'s 45 "states" include non-state entities
+(`DVC`, `BALCO`, `AMNSIL`, `Bulk Consumer_* ISTS`, …). Staging keeps all rows verbatim; gold must
+exclude `TOTAL` and pick its state universe explicitly or it double-counts.
 
 ## Key constants
 
@@ -278,12 +287,17 @@ Human reviewer criterion:
 
 ## Task 3 — `stg_grid_state` and `stg_grid_zonal`
 
-Ships: `dbt/models/staging/stg_grid_state.sql`, `dbt/models/staging/stg_grid_zonal.sql`.
+Ships: `dbt/models/sources.yml` (two more tables), `dbt/models/staging/stg_grid_state.sql`,
+`dbt/models/staging/stg_grid_zonal.sql`.
 
 - All measures → `try_cast(... as double)`.
-- `grid_state.widrawal…` is renamed: `drawal_schedule_mu` → `withdrawal_schedule_mu` (the source
-  header is truncated; the rename is the standardisation).
+- `grid_state.drawal_schedule_mu` keeps its name — `drawal` is the term the source reports use (it
+  is not a typo to fix); staging does not rename it.
 - `delivery_date` already `DATE`; pass through unchanged.
+- Columns are ordered `delivery_date` first, then the dimensions, then the measures in source order
+  — matching `stg_iex_dam` / `stg_iex_state_dam`, so the grain key leads every staging model.
+- `grid_zonal.wind_gen_mu` keeps its inline comment: `-` on NER/ER becomes `NULL`.
+- `TOTAL` region and the non-state `grid_state` entities are kept: filtering is gold's job.
 
 Human reviewer criterion:
 
@@ -292,8 +306,13 @@ Human reviewer criterion:
   `39` was the per-date count, not the tree total.)
 - `select count(*), count(distinct delivery_date), count(distinct region) from stg_grid_zonal` →
   **546 | 91 | 6**.
-- `describe stg_grid_state` contains `withdrawal_schedule_mu DOUBLE` and no `drawal_schedule_mu`.
+- `describe stg_grid_state` contains `drawal_schedule_mu DOUBLE` and no `withdrawal_schedule_mu`.
 - `select count(*) from stg_grid_state where region is null or state is null` → `0`.
+- `select count(*) from stg_grid_zonal where wind_gen_mu is null` → **182**, all of them NER/ER
+  (`select distinct region ... where wind_gen_mu is null` → only `ER`, `NER`). Every other zonal
+  measure is null-free. This is the expected `-` → `NULL` behaviour, not a regression.
+- `select region, count(*) from stg_grid_zonal group by 1` → `TOTAL 91` plus five regions × 91 —
+  staging keeps the aggregate row on purpose.
 
 ## Task 4 — Staging tests and remaining just targets
 
@@ -390,11 +409,16 @@ Human reviewer criterion:
   `unique`), added in Task 4 with a committed `package-lock.yml`.
 - One source (`silver`) with four external tables resolved by `read_parquet(<glob>,
   union_by_name=true)`.
-- Staging = views that concat, `try_cast` measures to `DOUBLE`, and rename `drawal_schedule_mu`.
+- Staging = views that concat and `try_cast` measures to `DOUBLE`; no column renames.
 - The payload `date` column on `iex_dam` is dropped in favour of `delivery_date`.
 - `iex_state_dam.delivery_date` is the only text→`DATE` parse (`%d/%m/%Y`).
 - The DuckDB file lives at `data/silver_gold/iex.duckdb`, created by `mkdir -p` in each recipe.
 - Profile is pinned with `--profiles-dir .` so `~/.dbt/profiles.yml` never applies.
+- Staging columns lead with `delivery_date` in every model, then dimensions, then measures in source
+  order, so the grain key is the first column everywhere.
+- `grid_zonal.wind_gen_mu` is deliberately allowed to be `NULL` (NER/ER report `-`), and
+  `region='TOTAL'` / non-state `grid_state` entities are deliberately kept in staging — both are
+  excluded in gold, not here.
 
 ## Prerequisites
 
@@ -412,8 +436,8 @@ previous one is reviewed and committed.
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed (rev 1 `10743be`; rev 2 `a001dc8`) | `a001dc8` | committed |
+| 0 | Spec reviewed and committed (rev 1 `10743be`; rev 2 `a001dc8`; rev 3 pending) | `a001dc8` | committed |
 | 1 | Skeleton + sources + `stg_iex_dam` | `5380bee` | committed |
-| 2 | `stg_iex_state_dam` | — | built, awaiting human review/commit |
-| 3 | `stg_grid_state` + `stg_grid_zonal` | — | pending |
+| 2 | `stg_iex_state_dam` | `fae2ed6` | committed |
+| 3 | `stg_grid_state` + `stg_grid_zonal` | — | built, awaiting human review/commit |
 | 4 | Staging tests + `dbt-test` / `dbt-docs` | — | pending |
