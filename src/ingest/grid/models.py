@@ -10,7 +10,10 @@ import msgspec
 
 # What a stored day did. ``unpublished`` is not a store outcome — a date the
 # catalogue does not list never reaches ``store`` — so it is not a ``Status``.
-Status = Literal["written", "superseded", "unchanged"]
+# ``written`` means bytes were (re)written, including restoring a file that had
+# gone missing from disk; ``unchanged`` means the bytes were already stored and
+# only the observation time moved.
+Status = Literal["written", "unchanged"]
 
 
 class IngestError(Exception):
@@ -46,7 +49,14 @@ class CatalogueResponse(msgspec.Struct):
 
 
 class ManifestRow(msgspec.Struct):
-    """One line of ``manifest.jsonl``: the append-only fetch log."""
+    """One line of ``manifest.jsonl``: the append-only fetch log.
+
+    One row per *fetch event*, not per revision: a refresh of already-stored
+    bytes appends a row with a fresh ``last_ingested_at`` and nothing else
+    changes. ``published_ist`` is the publisher's clock (catalogue
+    ``ModifiedOn``, naive IST); ``fetched_at`` is the raw UTC observation and is
+    audit only.
+    """
 
     delivery_date: str
     title: str
@@ -60,16 +70,19 @@ class ManifestRow(msgspec.Struct):
     period_month: str | None
     url: str
     fetched_at: str
+    published_ist: str | None
+    published_source: str
+    first_ingested_at: str
+    last_ingested_at: str
     bytes: int
     sha256: str
     revision: int
     local_path: str
     status: Status
-    archive_path: str | None
 
 
 class DayResult(msgspec.Struct, frozen=True):
-    """Outcome of ingesting one delivery date."""
+    """Outcome of storing one revision of one delivery date."""
 
     delivery_date: date
     status: Status
@@ -77,7 +90,6 @@ class DayResult(msgspec.Struct, frozen=True):
     revision: int
     sha256: str
     size: int
-    archive_path: Path | None = None
 
 
 class Unpublished(msgspec.Struct, frozen=True):
@@ -86,8 +98,10 @@ class Unpublished(msgspec.Struct, frozen=True):
     delivery_date: date
 
 
-# What ``ingest_day`` returns: a stored day, or a date with nothing to store.
-DayOutcome = DayResult | Unpublished
+# What ``ingest_day`` returns: one stored result per catalogue entry, or a date
+# with nothing to store. A date can carry more than one entry when the
+# publisher revises it, so the stored side is a list.
+DayOutcome = list[DayResult] | Unpublished
 
 
 class Failure(msgspec.Struct, frozen=True):
@@ -100,11 +114,12 @@ class Failure(msgspec.Struct, frozen=True):
 class SyncReport(msgspec.Struct):
     """What a sync run over a date range actually did.
 
-    ``present`` counts dates in the requested range that already had a live
-    bronze file when the run started, so ``expected - present`` is the hole the
-    run set out to fill (before ``--refresh`` widened the set).
-    ``unpublished`` is a first-class, non-fatal outcome: the catalogue lists no
-    workbook for that date yet.
+    ``present`` counts dates in the requested range that already had at least
+    one stored revision when the run started, so ``expected - present`` is the
+    hole the run set out to fill (before ``--refresh`` or the tail widened the
+    set). ``fetched``/``unchanged`` count *dates*: a date is ``fetched`` when any
+    of its entries wrote bytes. ``unpublished`` is a first-class, non-fatal
+    outcome: the catalogue lists no workbook for that date yet.
     """
 
     expected: int

@@ -50,8 +50,8 @@ parse-gaps start="2026-08-01" end="2026-10-31":
 # range. All are gap-driven and safe to re-run.
 
 grid-ingest:
-    # ingest grid data since last update
-    uv run --directory src python -m ingest.grid
+    # ingest grid data since last update, re-checking the last 3 days for revisions
+    uv run --directory src python -m ingest.grid --tail
 
 grid-backfill start="2026-08-01" end="2026-10-31":
     # backfill grid data between range, doesnt repull

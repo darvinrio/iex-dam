@@ -42,6 +42,12 @@ TITLE_DATE_RE = re.compile(r"^(\d{2})\.(\d{2})\.(\d{2})")
 # report date. ``dd-mm-yyyy HH:MM``, no seconds.
 MODIFIED_FMT = "%d-%m-%Y %H:%M"
 
+# A revision file is named for its publish clock and content, never for the
+# delivery date: identity, not observation time, so a no-op refresh keeps the
+# same name. ``unknown`` stands in when the catalogue gives no parseable time.
+REVISION_TS_FMT = "%Y%m%dT%H%M"
+UNKNOWN_STAMP = "unknown"
+
 CLI_DATE_FMT = "%Y-%m-%d"
 
 # Financial year runs Apr-Mar: 2026-11-24 -> "2026-27", 2026-03-31 -> "2025-26".
@@ -49,6 +55,12 @@ FY_START_MONTH = 4
 
 DEFAULT_START = "2026-08-01"
 TZ = "Asia/Kolkata"
+
+# Every daily run re-checks the last N calendar days even when they are already
+# stored: a revision published after the first fetch is invisible to a
+# missing-only cron. ``grid-backfill`` stays missing-only; ``--refresh`` still
+# means the whole requested range.
+TAIL_REFRESH_DAYS = 3
 
 RETRY_ATTEMPTS = 3
 RETRY_BACKOFF = 2.0

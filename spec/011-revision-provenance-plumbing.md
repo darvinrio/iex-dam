@@ -1,6 +1,6 @@
 # Revision Provenance Plumbing
 
-**Spec revision: 2**
+**Spec revision: 3**
 
 ## Spec revisions
 
@@ -8,6 +8,7 @@
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec. Voids `010-gold-dam-features.md` as its source of truth for revisions. Stores every distinct workbook revision in bronze, attaches a publish timestamp and an ingest timestamp through parse into all four silver trees, and makes lag/grouping tests revision-aware. Gold is deferred to a follow-up spec. |
 | 2 | 2026-11-30 | No archive migration: bronze is rebuilt by clean re-ingest for all three sources, so the manual-test archives are discarded. IEX revision order breaks ties on `first_ingested_at`. Adds the IEX silver path layout, revision-aware uniqueness for `interval_start_ist`, the extra source glob segment, and stale-parquet cleanup when a dense rank renumbers. |
+| 3 | 2026-11-30 | `2026-10-06` is not an upstream hole: the catalogue lists it (`Id 48713`, `ModifiedOn 07-10-2026 10:45`, sha256 `782e9e87…`) and the manifest already records it as `written`; only the local file was deleted. A clean refetch restores it (39 state / 6 zonal rows), so the post-rebuild counts rise and the `tag:gap` fixture is repaired. Corrects `EXPECTED_GRID_DATES`, `EXPECTED_GRID_ROWS`, `EXPECTED_GRID_ZONAL_ROWS` and the Task 3a/4/5 criteria, drops `--exclude tag:gap` from the green checks. Records that the manifest `revision` field is an append-time snapshot (parsers recompute the dense rank) and that `iex_state.published_source` is always `assumed`. |
 
 ## Overall task
 
@@ -47,7 +48,6 @@ existing tests still pass. No gold table, no as-of selection logic, no backend/f
   as the revision unit; the consequence (a page revision duplicates the month's dates in silver) is
   accepted and documented.
 - Verifying IEX publication timing. The 13:00 default is an assumption, not a measured fact.
-- Recovering the missing GRID `2026-10-06` bronze date upstream.
 - Any aggregation, feature derivation, censoring logic, or backend exposure.
 
 ## Data reality (verified against the live catalogue, 2026-11-30)
@@ -60,8 +60,9 @@ existing tests still pass. No gold table, no as-of selection logic, no backend/f
 | `2026-10-15` revision B | Id 48908, created 16-10 16:38, modified 16-10 16:39, `..._269_611.xls`, sha256 `bffdc8e1…` |
 | Both files | 296 448 bytes each, different content, both still downloadable |
 | Parsed difference in Section C | one skipped column only (`MOP_E` row 39 col 7, Telangana od/ud); state and zonal extracts are byte-identical |
-| Current `silver_grid_state` | 3 608 rows, 91 dates (no `2026-10-06`), 39 rows on `2026-10-15` |
+| Current `silver_grid_state` | 3 608 rows, 91 dates, 39 rows on `2026-10-15` (`2026-10-06`'s bronze file was deleted locally; the catalogue and manifest both carry that date, so a clean re-ingest yields 92 dates) |
 | Current `silver_grid_zonal` | 546 rows, 91 dates, 6 rows each |
+| `2026-10-06` workbook | Id 48713, modified 07-10-2026 10:45, sha256 `782e9e87…`, 295 936 bytes, parses to 39 state / 6 zonal rows |
 | Current `silver_iex_dam` | 8 832 rows, 92 dates × 96 periods |
 | Current `silver_iex_state_dam` | 309 120 rows, 92 dates × 96 periods × 35 raw states |
 | Current GRID manifest | 92 rows, all `revision = 1`, no `published_ist` |
@@ -150,10 +151,10 @@ Every tree appends the same provenance columns to its payload:
 | `TAIL_REFRESH_DAYS` | 3 | every daily ingest re-checks the last 3 calendar days, including already-present ones |
 | `IEX_PUBLISH_OFFSET` | `delivery_date - 1 day`, 13:00 IST | synthetic publish for IEX rows not observed live |
 | `IEX_OBSERVATION_WINDOW_HOURS` | 48 | a fetch within this window of the synthetic instant is `observed`; otherwise `assumed` |
-| `EXPECTED_GRID_DATES` | 91 | `2026-08-01` → `2026-10-31` minus `2026-10-06` |
+| `EXPECTED_GRID_DATES` | 92 | `2026-08-01` → `2026-10-31` |
 | `EXPECTED_GRID_FILES` | 93 | 92 dates, one of which has two revisions |
-| `EXPECTED_GRID_ROWS` | 3 647 | 3 608 + 39 (the second `2026-10-15` revision) |
-| `EXPECTED_GRID_ZONAL_ROWS` | 552 | 546 + 6 |
+| `EXPECTED_GRID_ROWS` | 3 686 | 3 608 + 39 (`2026-10-06`) + 39 (the second `2026-10-15` revision) |
+| `EXPECTED_GRID_ZONAL_ROWS` | 558 | 546 + 6 + 6 |
 | `EXPECTED_IEX_ROWS` | 8 832 | one revision per key after the clean re-ingest |
 | `EXPECTED_IEX_STATE_ROWS` | 309 120 | one revision per key after the clean re-ingest |
 | `REVISION_GRID_DATE` | `2026-10-15` | the one date with two stored revisions today |
@@ -169,7 +170,7 @@ SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed (rev 2) | | Pending |
+| 0 | Spec reviewed and committed (rev 3) | | Pending |
 | 1 | GRID ingest: per-date revision dirs, all catalogue entries, timestamps, tail refresh | | Pending |
 | 2 | IEX / IEX state ingest: revision layout, timestamps, tail refresh, clean re-ingest | | Pending |
 | 3a | GRID parse: one parquet per revision, provenance columns | | Pending |
@@ -196,6 +197,8 @@ Rules:
 - `grid-ingest` targets = missing dates **plus** the last `TAIL_REFRESH_DAYS` calendar days.
   `grid-backfill` remains missing-only; `--refresh` remains the whole requested range.
 - The old `archive/` directory and "supersede the live file" rule are removed for GRID.
+- `2026-10-06` is fetched like any other date. Its earlier absence was a local file deletion, not a
+  catalogue hole; a clean refetch restores it.
 
 Reviewer criterion:
 
@@ -252,7 +255,8 @@ Rules:
 - One parquet per `(delivery_date, revision)` for state and zonal.
 - Staleness is per revision: the parquet exists and its stored `sha256` and `last_ingested_at`
   match the manifest. A newer `last_ingested_at` rewrites only that revision's parquet.
-- A date with no live/revision file stays a WARNING, as today (`2026-10-06`).
+- A date with no revision file stays a WARNING. After the clean re-ingest no date in the window is
+  missing, so the path exists but does not fire.
 - A late-arriving older revision renumbers the dense ranks, so parse removes parquet files for a
   date that are not in the current `(revision, sha256)` set; the source glob must never pick up a
   stranded file.
@@ -260,11 +264,13 @@ Rules:
 Reviewer criterion:
 
 - `select count(*), count(distinct delivery_date), count(distinct revision) from silver_grid_state`
-  -> **3 647 | 91 | 2**.
+  -> **3 686 | 92 | 2**.
 - `select delivery_date, revision, published_ist, count(*) from silver_grid_state where delivery_date = '2026-10-15' group by all order by revision`
   -> **2026-10-15 | 1 | 2026-10-16 10:47 | 39** and **2026-10-15 | 2 | 2026-10-16 16:39 | 39**.
-- `select count(*) from silver_grid_zonal` -> **552**; `2026-10-15` has 12 rows across 2
+- `select count(*) from silver_grid_zonal` -> **558**; `2026-10-15` has 12 rows across 2
   revisions.
+- `select published_ist from silver_grid_state where delivery_date = '2026-10-06' limit 1`
+  -> **2026-10-07 10:45**.
 - `select count(*) from silver_grid_state where published_source <> 'catalogue'` -> **0**.
 - Every row has non-null `first_ingested_at` and `last_ingested_at`, with
   `first_ingested_at <= last_ingested_at`.
@@ -311,7 +317,7 @@ Rules:
 Reviewer criterion:
 
 - `dbt build --select staging` exits 0.
-- `select count(*) from stg_grid_state` -> **3 647**; staging and silver row counts agree for all
+- `select count(*) from stg_grid_state` -> **3 686**; staging and silver row counts agree for all
   four trees (`equal_rowcount`).
 - `select count(*) from stg_grid_state where revision is null` -> **0**.
 - Duplicate `(delivery_date, state)` pairs exist **only** on `2026-10-15`, and only with distinct
@@ -340,15 +346,16 @@ Rules:
 
 Reviewer criterion:
 
-- `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir . --exclude tag:gap`
-  exits 0.
-- Latest-only counts are unchanged: `select count(*) from silver_grid_state where is_latest_revision`
-  -> **3 608**; zonal -> **546**; iex -> **8 832**; iex state -> **309 120**.
+- `SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .`
+  exits 0 — no `--exclude tag:gap`: restoring `2026-10-06` repairs the fixture.
+- Latest-only counts: `select count(*) from silver_grid_state where is_latest_revision`
+  -> **3 647**; zonal -> **552**; iex -> **8 832**; iex state -> **309 120**.
 - Duplicate rows exist only for `2026-10-15` and only across revisions:
   `select state_raw, delivery_date, count(*) from silver_grid_state group by all having count(*) > 1`
   returns only `2026-10-15` pairs with 2 rows.
 - `select count(*) from silver_grid_state where is_latest_revision and revision <> 2 and delivery_date = '2026-10-15'` -> **0**.
-- The two `tag:gap` silver tests remain the only failures, unchanged from spec 009.
+- The two `tag:gap` silver tests now pass (the `2026-10-06` hole is filled). The tag stays on them
+  as a real date-gap invariant; the green build needs no exclusion.
 
 ### Task 6 — New invariants, docs, clean rebuild
 
@@ -368,7 +375,7 @@ New invariants:
 
 Reviewer criterion:
 
-- Full build from an empty `data/silver_gold`: `dbt build --exclude tag:gap` exits 0.
+- Full build from an empty `data/silver_gold`: `dbt build` exits 0.
 - `dbt docs generate` writes every column of all four silver models into
   `dbt/target/catalog.json`; no column is undocumented.
 - Deleting one `(delivery_date, revision)` row from a scratch copy makes the uniqueness test fail;
@@ -393,6 +400,14 @@ Reviewer criterion:
 - **IEX state revisions are page-level in this spec.** Per-date hashing is deferred. The known cost
   is duplicate month rows in silver when a page is revised; there are no such revisions in the
   re-ingested corpus today.
+- **`iex_state.published_source` is always `assumed`.** A month page's observation clock cannot
+  refine a per-date publish instant without breaking the `published_ist = delivery_date - 1 day
+  13:00` contract, so the assumption is uniform and visible rather than partially "observed" on a
+  timestamp that was never observed.
+- **The manifest's `revision` is a snapshot, not the authority.** The dense rank is defined over
+  the key's distinct shas, and a late-arriving older revision renumbers every later one. The log is
+  append-only, so every ingest and parser recomputes the rank from the full key through one shared
+  reader; the stored value exists so a human can `grep` it.
 - **`revision` is the grain key, not `published_ist`.** Two synthetic IEX timestamps can collide by
   construction; the dense rank cannot. `published_ist` remains the as-of column for the follow-up.
 - **IEX revision order uses `first_ingested_at` as the tiebreaker.** Synthetic publish times are
@@ -422,7 +437,9 @@ Reviewer criterion:
 - **Same-content republication.** This spec keeps the earliest `published_ist` for a sha; a later
   identical re-listing does not create a new as-of revision. If IEX ever re-publishes identical
   bytes after a correction, this rule must be revisited.
-- **`2026-10-06` GRID remains missing.** The silver warning stays; it is upstream's hole, not this
-  spec's.
+- **`2026-10-06` is restored by the clean re-ingest.** It was never an upstream hole: the catalogue
+  and the manifest both carried it and only the local file had been deleted. Its return adds 39
+  state and 6 zonal rows and repairs the spec-009 gap fixture, so the green gate is a plain
+  `dbt build`.
 - **Storage growth.** One extra GRID file today. IEX state page-snapshot growth is unbounded in
   theory but zero in the current corpus.

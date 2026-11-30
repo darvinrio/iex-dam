@@ -1,22 +1,26 @@
 """Gap detection and sync over a range of delivery dates.
 
-"Present" means *asked and stored*: a live bronze file exists and is not empty.
-Ingest never opens the workbook, so a stored file that turns out to be
-unreadable still counts as present — content quality is the parser's question.
+"Present" means *asked and stored*: at least one non-empty revision file exists
+under the date's directory. Ingest never opens the workbook, so a stored file
+that turns out to be unreadable still counts as present — content quality is the
+parser's question.
 
 The range is every calendar date, inclusive. There is no weekend or holiday
 filtering: the catalogue is unbroken.
 
 A date the catalogue does not list is ``unpublished``, not a failure. The daily
 cron usually finds today's report not yet published, and that must not be an
-error. Unlike IEX, no tail refresh is needed for first publication: an
-unpublished date has no live file, so it stays missing and the next run picks it
-up. Only revisions to an already-stored date need ``--refresh``.
+error.
+
+Two windows, not one job: the **tail** re-checks the last
+``TAIL_REFRESH_DAYS`` calendar days even when they are already stored, because a
+revision published after the first fetch is invisible to a missing-only cron.
+``grid-backfill`` leaves the tail off and remains missing-only; ``--refresh``
+still means the whole requested range.
 """
 
 from __future__ import annotations
 
-import re
 from datetime import date, timedelta
 
 from loguru import logger
@@ -33,11 +37,6 @@ from ingest.grid.models import (
     Unpublished,
 )
 
-# Live bronze files only. The archive lives at ``<month>/archive/<date>/``, one
-# directory deeper, so a ``<month>/*.xls`` glob cannot see it — and the name
-# check keeps anything else out of the set.
-LIVE_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.xls")
-
 
 def expected_dates(start: date, end: date) -> list[date]:
     """Every calendar date from ``start`` to ``end``, inclusive, ascending."""
@@ -47,29 +46,29 @@ def expected_dates(start: date, end: date) -> list[date]:
 
 
 def existing_dates() -> set[date]:
-    """Delivery dates with a non-empty live bronze file.
+    """Delivery dates with at least one non-empty revision file.
 
-    A zero-byte file counts as missing: it is a failed write, not a fetch.
+    The date lives in the directory name, not the file name, so the glob is
+    ``<month>/<date>/*.xls`` and a zero-byte file counts as missing (a failed
+    write, not a fetch).
     """
     root = config.BRONZE_DIR / SOURCE
     found: set[date] = set()
     if not root.is_dir():
         return found
 
-    for path in root.glob("*/*.xls"):
-        if not LIVE_NAME.fullmatch(path.name):
-            continue
+    for path in root.glob("*/*/*.xls"):
         if not path.is_file() or path.stat().st_size == 0:
             continue
         try:
-            found.add(date.fromisoformat(path.stem))
+            found.add(date.fromisoformat(path.parent.name))
         except ValueError:
             continue
     return found
 
 
 def missing_dates(start: date, end: date) -> list[date]:
-    """Expected dates in the range that have no live bronze file, ascending."""
+    """Expected dates in the range with no stored revision, ascending."""
     present = existing_dates()
     return [day for day in expected_dates(start, end) if day not in present]
 
@@ -88,26 +87,39 @@ def sync(
     end: date,
     *,
     refresh: bool = False,
+    tail_days: int = 0,
     dry_run: bool = False,
 ) -> SyncReport:
-    """Fetch every date in the range that is missing, or every date on refresh.
+    """Fetch the missing dates in the range, every date on refresh, or the tail.
 
-    Each date goes through the same one-day path, so ``--refresh`` gets Task 1's
-    revision rule for free: unchanged content is a no-op, changed content is
-    archived before the live file is replaced. A failed date is recorded and does
-    not stop the rest of the range; an unpublished one is recorded and is not a
-    failure.
+    ``tail_days`` adds the last N calendar days of the range to the missing set,
+    which is how the daily cron notices a revision published after the first
+    fetch. Every targeted date goes through the same one-day path, so a refresh
+    of already-stored bytes appends an ``unchanged`` manifest row and leaves the
+    file alone.
 
-    ``dry_run`` makes no network call at all — gap detection is filename-based —
-    so it cannot tell "not published" from "published but never fetched" and
-    does not claim to.
+    A failed date is recorded and does not stop the rest of the range; an
+    unpublished one is recorded and is not a failure. ``dry_run`` makes no
+    network call at all — gap detection is filename-based — so it cannot tell
+    "not published" from "published but never fetched" and does not claim to.
     """
     expected = expected_dates(start, end)
     present = existing_dates()
     missing = [day for day in expected if day not in present]
-    targets = expected if refresh else missing
 
-    logger.info(f"{len(expected)} expected, {len(missing)} missing")
+    if refresh:
+        targets = expected
+    else:
+        wanted = set(missing)
+        if tail_days > 0:
+            tail_start = end - timedelta(days=tail_days - 1)
+            wanted.update(day for day in expected if day >= tail_start)
+        targets = [day for day in expected if day in wanted]
+
+    logger.info(
+        f"{len(expected)} expected, {len(missing)} missing"
+        + (f", {len(targets)} targeted" if not refresh else "")
+    )
 
     fetched = 0
     unchanged = 0
@@ -140,10 +152,10 @@ def sync(
 
         if isinstance(result, Unpublished):
             unpublished.append(day)
-        elif result.status == "unchanged":
-            unchanged += 1
-        else:
+        elif any(entry.status == "written" for entry in result):
             fetched += 1
+        else:
+            unchanged += 1
 
     return SyncReport(
         expected=len(expected),
