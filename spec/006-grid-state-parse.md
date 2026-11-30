@@ -1,12 +1,13 @@
 # GRID-INDIA State Power Supply Parsing
 
-**Spec revision: 1** — see [Spec revisions](#spec-revisions).
+**Spec revision: 2** — see [Spec revisions](#spec-revisions).
 
 ## Spec revisions
 
 | Rev | Date | Change |
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec: one parquet per bronze date under `silver/grid/state/`, header-anchored Section C extraction, verbatim text schema, constant state→region map, bronze-hash staleness via parquet metadata, non-blocking failures, CLI and just targets. |
+| 2 | 2026-11-30 | Corrected against a re-verification of all 91 live workbooks: 2026-10-27 is a 39-row file (not 40), the 39-row `Bulk Consumer_*` layout starts at 2026-09-29 (not 09-30) and 08-01's last row is `Tripura`; `STATE_REGION` is 44 normalized keys from 45 raw spellings; 2026-10-06 has no live bronze, so a range run legitimately logs one missing-date WARNING; the Task 1 hash check compares against the live bytes, not the manifest. |
 
 ## Overall task
 
@@ -116,16 +117,21 @@ informational `empty` outcome, not a failure:
 - The region label sits **mid-block** (e.g. `NR` on the `UP` row, `WR` on the `Maharashtra` row) at
   four different offsets, and `xlrd` reports **no merged cells**, so it cannot be filled down or up.
   Region comes from a constant map (below).
-- The number of entity rows varies: **40** for 2026-08-01 → 2026-09-28 (includes
-  `Railways_* ISTS`, `AMNSIL`, `BALCO`, `RIL JAMNAGAR`) and **39** from 2026-09-30 (the
-  `Bulk Consumer_* ISTS` set). 2026-09-29 is the transition file.
+- The number of entity rows varies mid-window: **40** for 2026-08-01 → 2026-09-28 (includes
+  `Railways_NR/ER ISTS`, `AMNSIL`, `BALCO`, `RIL JAMNAGAR`) and **39** from 2026-09-29 onward (the
+  `Bulk Consumer_{WR,SR,ER,NER} ISTS` rows replace them; `Bulk Consumer_NR ISTS` was always there).
+  Over the 91 live files that is 59 × 40-row and 32 × 39-row workbooks. In the 40-row layout the
+  last entity row is `Tripura`; in the 39-row layout it is `Bulk Consumer_NER ISTS`.
 - Entity rows are not contiguous: 2026-09-29 has three blank rows *inside* the block (rows 36–38),
-  then `Bulk Consumer_WR ISTS` resumes. Extraction must tolerate internal blanks and run to the
-  next section header.
+  then `Bulk Consumer_WR ISTS` resumes. Every file also carries two blank rows before the `D.` header.
+  Extraction must tolerate internal blanks and run to the next section header.
 - The `C. Power Supply Position in States` title row is present on some dates but absent on others
-  (2026-08-01 has no `C.` row; 2026-10-27 does). Anchor on the `Region | States` header, not the
-  title.
-- Section C is followed by `D. Transnational Exchanges…`; that header is the end anchor.
+  (2026-08-01 has no `C.` row, so the `Region | States` header is at row 19; 2026-10-27 has one, so the
+  header is at row 20). Anchor on the `Region | States` header, not the title.
+- Section C is followed by `D. Transnational Exchanges…`; that header is the end anchor (row 64 in
+  2026-09-29, data rows only up to 61).
+- The live bronze set has **one gap**: 2026-10-06 has no `.xls`, so a range run over Aug–Oct reports
+  one missing date. That is ingest's concern (a WARNING), never a parse failure.
 - The workbook header carries `Date of Reporting: <next day>` ("Report for previous day"), so it is
   never compared to the bronze delivery date.
 
@@ -168,7 +174,8 @@ data/silver/grid/state/2026-10/2026-10-27.parquet.tmp   # transient, replaced at
 ```
 
 Expected volume ≈ 91 files × 39–40 rows × 10 columns for the Aug–Oct window (3,608 state-day rows
-today), a few KB each compressed. `data/silver/grid/zonal/` is reserved for the sibling dataset.
+today: 59 × 40 + 32 × 39), a few KB each compressed. `data/silver/grid/zonal/` is reserved for the
+sibling dataset.
 
 ## Schema
 
@@ -215,7 +222,8 @@ are never validated.
 
 `STATE_REGION` is a constant in `constants.py`, keyed by a **normalized** entity name
 (`" ".join(name.split()).casefold()`), so `RIL JAMNAGAR` and `RIL Jamnagar` share one entry while
-the parquet keeps the payload spelling verbatim. It covers exactly the 45 names seen in the window:
+the parquet keeps the payload spelling verbatim. It covers exactly the 45 raw spellings seen in the
+window, which normalize to **44 keys** (the two RIL spellings collapse):
 
 | Region | Entity names |
 |---|---|
@@ -225,11 +233,11 @@ the parquet keeps the payload spelling verbatim. It covers exactly the 45 names 
 | `ER` | Bihar, DVC, Jharkhand, Odisha, West Bengal, Sikkim, Railways_ER ISTS, Bulk Consumer_ER ISTS |
 | `NER` | Arunachal Pradesh, Assam, Manipur, Meghalaya, Mizoram, Nagaland, Tripura, Bulk Consumer_NER ISTS |
 
-The entity set changes mid-year: `Railways_NR/ER ISTS`, `AMNSIL`, `BALCO` and `RIL JAMNAGAR` are
-present through 2026-09-28; from 2026-09-29 the `Bulk Consumer_{WR,SR,ER,NER} ISTS` rows appear
-(`Bulk Consumer_NR ISTS` was always there). The map is the union. A name missing from it is a
-per-date failure, not a `region = null` row: the daily run must break loudly when the feed adds an
-entity, and the fix is a one-line map entry.
+The entity set changes mid-window: `Railways_NR/ER ISTS`, `AMNSIL`, `BALCO` and `RIL JAMNAGAR` are
+present through 2026-09-28; from 2026-09-29 the `Bulk Consumer_{WR,SR,ER,NER} ISTS` rows appear in
+their place (`Bulk Consumer_NR ISTS` was always there). The map is the union. A name missing from it
+is a per-date failure, not a `region = null` row: the daily run must break loudly when the feed adds
+an entity, and the fix is a one-line map entry.
 
 ## Key constants
 
@@ -243,7 +251,7 @@ entity, and the fix is a one-line map entry.
 | `METRIC_INDICES` | `(2, 3, 4, 5, 6, 8)` |
 | `COLUMNS` | `state`, `max_demand_met_mw`, `max_demand_shortage_mw`, `energy_met_mu`, `drawal_schedule_mu`, `od_ud_mu`, `energy_shortage_mu` |
 | `PROVENANCE` | `region`, `delivery_date` (`pl.Date`), `source_file` |
-| `STATE_REGION` | the 45-entry normalized map above |
+| `STATE_REGION` | the 44-entry normalized map above (45 raw spellings) |
 | `SOURCE_SHA_KEY` | `source_sha256` |
 | `SOURCE_PATH_KEY` | `source_path` |
 | `PARSED_AT_KEY` | `parsed_at` |
@@ -290,21 +298,26 @@ Human reviewer criterion:
 
 - `uv run --directory src python -m parse.grid.state.parse 2026-10-27` writes
   `data/silver/grid/state/2026-10/2026-10-27.parquet`.
-- `pl.read_parquet(path).shape` is `(40, 10)`; the nine text columns are `String`,
+- `pl.read_parquet(path).shape` is `(39, 10)`; the nine text columns are `String`,
   `delivery_date` is `Date`.
 - Values are verbatim: first row `state == "Punjab"`, `region == "NR"`,
   `max_demand_met_mw == "8476.0"`, `max_demand_shortage_mw == "0.0"`,
   `energy_met_mu == "170.59"`, `drawal_schedule_mu == "95.81"`, `od_ud_mu == "-2.33"`,
-  `energy_shortage_mu == "0.43"`; last row `state == "Bulk Consumer_NER ISTS"`;
+  `energy_shortage_mu == "0.43"`; last row `state == "Bulk Consumer_NER ISTS"` (the 10-27 file is a
+  39-row `Bulk Consumer_*` workbook);
   `delivery_date == date(2026, 10, 27)` and
   `source_file == "data/bronze/grid/2026-10/2026-10-27.xls"`.
-- `pl.read_parquet_metadata(path)["source_sha256"]` equals the latest manifest `sha256` for
-  `2026-10-27`.
+- `pl.read_parquet_metadata(path)["source_sha256"]` equals
+  `content_hash(Path("data/bronze/grid/2026-10/2026-10-27.xls").read_bytes())` — the live bytes, not
+  the manifest row (the `2026-08-01` manifest row predates the content-hash change, see
+  `PAPERCUTS.md`).
 - Re-running the same date reports `unchanged` and does not rewrite the file.
 - `python -m parse.grid.state.parse 2026-09-29` writes `(39, 10)` rows — the block with three blank
-  rows in the middle is parsed through to `Bulk Consumer_NER ISTS`, not truncated at 16 rows and not
-  polluted by the Section D rows.
-- 2026-08-01 (no `C.` title row) also yields 40 rows, proving the header anchor.
+  rows in the middle (rows 36–38) is parsed through to `Bulk Consumer_NER ISTS`, not truncated at 16
+  rows and not polluted by the Section D rows. The file already has the 39-row set (no
+  `Railways_*`/`AMNSIL`/`BALCO`/`RIL` rows).
+- 2026-08-01 (no `C.` title row) yields `(40, 10)` rows ending in `Tripura`, proving the header
+  anchor works when the title row is absent.
 - Temporarily deleting one map entry (e.g. `Goa`) makes that date fail with an unknown-entity ERROR
   and write no parquet; restoring it makes the next run succeed.
 - A hand-made bronze file that is not a valid `.xls` fails that date with an ERROR and writes no
@@ -319,7 +332,9 @@ Interface:
 - `parse_range(start, end, *, refresh=False, dry_run=False) -> ParseReport`.
 - Candidate dates are `ingest.grid.sync.existing_dates()` filtered to `start…end` inclusive. The
   unit is a delivery date, so there is no month rounding (unlike `iex_state`).
-- Missing bronze in the range is ingest's concern and is not a failure (same rule as `parse/iex`).
+- Missing bronze in the range is ingest's concern and is not a failure (same rule as `parse/iex`),
+  but the missing dates are logged as one WARNING at the start of a range run. In the Aug–Oct window
+  that is exactly **2026-10-06**.
 - Per date: skip when the stored `source_sha256` matches the bronze `content_hash`; parse otherwise
   (or always on `--refresh`). A failing date is recorded and does not stop the range.
 - `--dry-run` reports what each date would do (`parse` / `up to date` / `empty`) and writes nothing.
@@ -328,7 +343,8 @@ Interface:
 Human reviewer criterion:
 
 - `uv run --directory src python -m parse.grid.state.sync 2026-08-01 2026-10-31` writes one parquet
-  per live bronze date and ends `91 bronze files, 91 written, 0 unchanged, 0 empty, 0 failed`.
+  per live bronze date and ends `91 bronze files, 91 written, 0 unchanged, 0 empty, 0 failed`
+  (plus one WARNING naming 2026-10-06 as missing bronze — not a failure).
 - Re-running the same range ends `91 unchanged`, rewrites nothing (file mtimes unchanged).
 - Stripping the metadata from one parquet (rewrite it without `metadata=`) and re-running rewrites
   exactly that date and leaves the rest unchanged.
@@ -377,7 +393,8 @@ argparse instead of `just` treating them as recipe names (see `PAPERCUTS.md`).
 Human reviewer criterion:
 
 - `just grid-state-parse-backfill` on a fresh `data/silver/grid/state/` writes the whole Aug–Oct
-  window and exits 0.
+  window (91 parquets, 3,608 rows total) and exits 0, with the single 2026-10-06 missing-bronze
+  WARNING.
 - `just grid-state-parse` immediately after prints `91 bronze files, 0 written, 91 unchanged`,
   exit 0.
 - `just grid-state-parse 2026-09-01 2026-08-01` prints a usage message, exits 2, writes nothing.
@@ -406,8 +423,8 @@ Human reviewer criterion:
 
 - **Completeness checks.** The parser writes whatever Section C holds (39, 40, or fewer rows); it
   does not assert an expected entity count or a 5-region minimum. The entity set genuinely changes
-  mid-year and 2026-09-29 is a transition file, so a fixed expectation would fail valid data. Row
-  coverage is dbt's/consumer's question.
+  mid-window (40 rows for 2026-08-01 → 2026-09-28, 39 from 2026-09-29), so a fixed expectation would
+  fail valid data. Row coverage is dbt's/consumer's question.
 - **In-file region cross-check.** For each non-empty region label, the label's row entity is in the
   map; validating that `STATE_REGION[label_state] == label` would catch map drift, but it is a
   consistency check rather than a structural one and is not done now.
