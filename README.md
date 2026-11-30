@@ -1,21 +1,83 @@
-# IEX Forecasting
+# IEX Forecasting DAM
 
-## Task
-```
-Building a dataset for an IEX day-ahead electricity price forecast. 
-Collect 90 days of market clearing price and volume data.
-Supplement it with seven days of state-level demand and supply data or weather data.
-Organize it into Bronze, Silver, and Gold tables.
-```
+We aim to build a feature set table to predict National Clearing Price for Electricity Markets using DAM and GRID.
 
-```
-Assignment Description: You'll build a small data lake for forecasting the market clearing price in the Indian Energy Exchange day-ahead market, using public sources. You'll collect 90 days of 15-minute price and volume data. You'll add either seven days of state-level demand and supply data or seven days of weather data. Then you'll organise it into Bronze, Silver and Gold tables. The full brief is attached.
+## Understanding DAM 
 
-Time and tools: Plan on 6 to 8 hours spread over three calendar days. Work locally or on Google Colab. Manual downloads are fine. Coding agents are welcome, but please read and understand everything you submit because we'll ask you to explain your design choices in the next round.
+`Day Ahead Markets` are markets for trading Spot Electricity, 1 day ahead of the generation and delivery.
+Its traded on 15 minute zones, and grouped in regional zones. 
+Each zones, have sellers and bidders whos blind asks and bids are cleared at an algorithmic price, `Market Clearing Price`.
 
-Grading Criteria: We care less about volume and more about how you handle messy data. That includes tracing values back to their source, keeping revised files, and knowing what data was actually available at a given time. It also includes clearly stating where something is uncertain or didn't work.
+The timeline of DAMs:
+- Previous day 10AM to 11AM - Receive Bids and Asks
+- Previous day 11AM to 1PM - Report Obligations to bidders and sellers
+- On the day - Physical electricity provided to bidders
+- Next day - Audit of previous day settlements, with any revisions. 
 
-How to submit:. Share a GitHub repository with a short README explaining your choices. A private repository is fine: add the GitHub user vineet-arborum as a collaborator and email the link to vineet@arborum.ai by end of day Sunday, 29 November 2026 (IST). If you can't use GitHub, a zip file is fine. If you need a short extension, please tell us before the deadline.
+So for a DAM of day D
+- Trading and Obligations happen on D-1
+- Settlement on D
+- Reconcilation and Audit on D+1
 
-If your submission is selected, the next step is a technical interview that starts from your own work, followed by a research and training round and a team conversation. If anything in the brief is unclear, reply to this email and we'll try to answer within a day.
+DAM data for the next day and historical data is available in [IEX Data](https://www.iexindia.com/market-data/day-ahead-market/market-snapshot)
+
+## Features
+
+Selected Label:
+* National Clearing Price
+
+Selected features
+* D-1 Clearing Price
+* D-1 Cleared Volume
+* D-1 State Clearing Price
+* D-1 State Bid Volume
+* D-1 State Sell Volume
+* D-2 Energy Met
+* D-2 Energy Shortage
+* D-2 Energy requirement
+
+We use D-1 DAM data, since at 11 AM, we only have D-1 clearing price and cleared volumes. 
+We use D-2 Energy data, since at 11 AM, we only have the previous day's values.
+
+## Data Sources:
+
+1. IEX Market Data - [IEX Data](https://www.iexindia.com/market-data/day-ahead-market/market-snapshot)
+    - We grab national level, 15 minute granualar Clearing Price, Clearing Volume
+    - The data is scraped as a `.rsc`(React Server Component) from the API powering the website
+    - The `.rsc` contains a content JSON, which stores the data
+    - Volume is in MW, and it need to be multiplied by 4 to get MWh (Power is steady through 15 minutes)
+  2. IEX Market Data State breakdown - [IEX RTM Price](https://iexrtmprice.com/DSM_Data/)
+    - We grab state level, 15 minute granular Clearing Price, Cleared Buy, Cleared Sell
+    - The data is scraped as `.html` as the web page can be pulled with the data as table
+    - Volume is once again in MW, and its multiplied by 4 to get MWh
+  3. GRID Daily Report - [Grid Daily PSP report](https://grid-india.in/en/reports/daily-psp-report)
+    - Previous days Energy demand and supply is audited reconciled and published as report
+    - We grab, state level, daily Energy Met and Energy Shortfall
+    - Data is available as `.xls`, from CDN
+    - Energy Met and Energy Shortfall are in MU, so multiplied by 1000 to get MWh
+
+## Architecture:
+
+```mermaid
+flowchart TB
+    xls["Grid: XLS"] -->|ingest/grid| b_xls[("bronze/<br/>grid")]
+    html["IEX State: HTML"] -->|ingest/iex_state| b_html[("bronze/<br/>iex_state")]
+    rsc["IEX: RSC"] -->|ingest/iex| b_rsc[("bronze/<br/>iex")]
+
+    b_xls -->|parse/grid| p_xls[("silver_staging/<br/>grid")]
+    b_html -->|parse/iex_state| p_html[("silver_staging/<br/>iex_state")]
+    b_rsc -->|parse/iex| p_rsc[("silver_staging/<br/>iex")]
+
+    p_xls -->|"dbt: normalize"| s_xls[("dbt/silver/<br>grid")]
+    p_html -->|"dbt: normalize"| s_html[("dbt/silver/<br>iex_state")]
+    p_rsc -->|"dbt: normalize"| s_rsc[("dbt/silver/<br>iex")]
+    
+    s_xls -->|"dbt: combine features"| gold[("dbt/gold/mcp")]
+    s_html -->|"dbt: combine features"| gold[("dbt/gold/mcp")]
+    s_rsc -->|"dbt: combine features"| gold[("dbt/gold/mcp")]
+
+    classDef python fill:#3776ab,stroke:#1e4f78,color:#fff
+    classDef dbt fill:#ff694b,stroke:#b8412a,color:#fff
+    class b_xls,b_html,b_rsc,stg python
+    class silver,gold dbt
 ```
