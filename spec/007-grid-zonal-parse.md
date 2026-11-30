@@ -473,7 +473,7 @@ one is reviewed and committed.
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed | | pending |
-| 1 | One-date parse: A/B anchors + positional metrics + atomic parquet write | | pending |
-| 2 | Range parse: bronze date discovery + staleness/empty loop | | pending |
+| 0 | Spec reviewed and committed | c4ee117 | done |
+| 1 | One-date parse: A/B anchors + positional metrics + atomic parquet write | ac14aae | done |
+| 2 | Range parse: bronze date discovery + staleness/empty loop | | in progress |
 | 3 | CLI + `just grid-zonal-parse*` | | pending |
