@@ -1,33 +1,24 @@
 ```text
-- data/ 
-  - bronze/ - raw xls, csvs, htmls
-  - silver_staging/ - bronze parsed into csv or parquet
-  - silver_gold/ - duckdb
+- data/
+  - bronze/       - immutable raw pulls (xls, csv, html) + per-feed manifest.jsonl
+  - silver/       - parsed parquet, one file per revision
+  - silver_gold/  - duckdb warehouse (iex.duckdb)
 - src/
+  - config.py     - loads root config.toml (paths, timeouts)
   - ingest/
-    - grid/
-      - backfill.py - backfill
-      - pull.py - pull latest
-      - common.py - common utils
-    - iex/
-      - ingest.py - pull for a date
-      - sync.py - backfill or pull a date with repair
-      - cli.py - entry
-    - ingest.py
+    - iex/        - IEX day-ahead        (python -m ingest.iex)
+    - iex_state/  - IEX state-wise DSM   (python -m ingest.iex_state)
+    - grid/       - GRID-INDIA NLDC PSP  (python -m ingest.grid)
   - parse/
-    - grid/
-      - backfill.py - backfill
-      - upsert.py - insert new data
-      - common.py - common utils
-    - iex/
-      - backfill.py - backfill
-      - upsert.py - insert new data
-      - common.py - common utils
-    - parse.py
-  - dbt/
-    - silver_staging - source concat and validation
-    - silver/ - read parsed, standardize columns
-    - gold/ - joins
-    - dbt-build - write to duckdb
-- just file
+    - iex/        - IEX day-ahead        (python -m parse.iex)
+    - iex_state/  - IEX state-wise DSM   (python -m parse.iex_state)
+    - grid/state/ - grid state PSP       (python -m parse.grid.state)
+    - grid/zonal/ - grid zonal MOP_E     (python -m parse.grid.zonal)
+- dbt/
+  - models/staging/ - typed sources off silver parquet
+  - models/silver/  - standardized columns, latest revision
+  - models/gold/    - joined features
+  - seeds/, tests/, macros/
+- justfile        - all entry points (ingest / parse / dbt / seed)
+- config.toml     - paths + feed timeouts
 ```
