@@ -253,3 +253,74 @@ models:
                 expression: ">= 0"
       - name: source_file
         description: Bronze file the row was parsed from.
+
+  - name: silver_grid_zonal
+    description: >
+      GRID-INDIA regional power supply position, one row per `(grid_region, delivery_date)`.
+      Derivation only: every MU measure is converted to MWh and the redundant `region = 'TOTAL'`
+      aggregate row is kept but labelled with `is_total`, because excluding it is gold's job.
+      This tree carries no state or entity, so no seed join happens here.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [grid_region, delivery_date]
+    columns:
+      - name: delivery_date
+        description: Delivery date (already DATE in the source).
+        data_tests: [not_null]
+      - name: grid_region
+        description: >
+          Source `region` renamed: one of `ER`, `NER`, `NR`, `SR`, `WR`, plus the aggregate
+          `TOTAL`.
+        data_tests: [not_null]
+      - name: is_total
+        description: >
+          TRUE for the aggregate `TOTAL` row. Exactly one per delivery date (91 of 546 rows).
+        data_tests: [not_null]
+      - name: demand_met_mw
+        description: Demand met in MW (passthrough).
+        data_tests: [not_null]
+      - name: peak_shortage_mw
+        description: Peak shortage in MW (passthrough). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: max_demand_met_mw
+        description: Maximum demand met in MW (passthrough).
+      - name: energy_met_mwh
+        description: Energy met in MWh (`energy_met_mu` MU x 1000). Non-negative.
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: hydro_gen_mwh
+        description: Hydro generation in MWh (`hydro_gen_mu` MU x 1000). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: wind_gen_mwh
+        description: >
+          Wind generation in MWh (`wind_gen_mu` MU x 1000). Deliberately nullable: NLDC reports
+          `-` for ER and NER on every date (182 of 546 rows), which stays NULL. The range test
+          only applies to non-null values.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: solar_gen_mwh
+        description: Solar generation in MWh (`solar_gen_mu` MU x 1000). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: energy_shortage_mwh
+        description: Energy shortage in MWh (`energy_shortage_mu` MU x 1000). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: source_file
+        description: Bronze file the row was parsed from.

@@ -1,12 +1,13 @@
 # dbt Silver Layer
 
-**Spec revision: 2**
+**Spec revision: 3**
 
 ## Spec revisions
 
 | Rev | Date | Change |
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec: four conformed silver views, state-alias seed, canonical IST interval timestamps, unit normalisation, gap/coverage/uniqueness tests. The grid `2026-10-06` hole is deliberately left unfilled so the date-gap test has a known failing case. |
+| 3 | 2026-11-30 | Corrected the Task 5 `TOTAL` parity criterion: a `> 1` MWh tolerance is impossible because GRID rounds the `TOTAL` row to whole MU (4 dates differ by 0.06–0.46 MU = 60–460 MWh). The check is now 0.05 % relative. Recorded Task 4's commit. |
 | 2 | 2026-11-30 | Corrected Task 1 reviewer counts (`distinct raw_state` is 53, not 80 — 27 names are byte-identical across the two sources; `is_state` is 68, not 66 — `iex_state` has 35 state/UT rows that collapse to 33 canonical labels). Reviewer commands now use the raw `SILVER_ROOT=… uv run --directory dbt dbt …` form because `just` does not forward trailing `--exclude`/`--select` args. Seed types pinned via `+column_types`. `assert_state_alias_coverage` also asserts seed `grid_region` agrees with staging `region`. Added a Task/Commit/Status table. |
 
 ## Overall task
@@ -267,8 +268,8 @@ SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .
 | 1 | State alias seed + seed tests | `f944185` | Done |
 | 2 | `silver_iex_dam` | `e038237` | Done |
 | 3 | `silver_iex_state_dam` | `4cbaab6` | Done |
-| 4 | `silver_grid_state` | | Done, awaiting commit |
-| 5 | `silver_grid_zonal` | | |
+| 4 | `silver_grid_state` | `00e25f3` | Done |
+| 5 | `silver_grid_zonal` | | Done, awaiting commit |
 | 6 | Singular quality tests | | |
 | 7 | Docs and final state | | |
 
@@ -324,7 +325,7 @@ Reviewer criterion:
 - `select count(*), count(distinct delivery_date), count(distinct grid_region) from silver_grid_zonal` -> **546 | 91 | 6**.
 - `select count(*) from silver_grid_zonal where is_total` -> **91**.
 - `select count(*) from silver_grid_zonal where grid_region <> 'TOTAL' and wind_gen_mwh is null` -> **182**.
-- `select count(*) from silver_grid_zonal where grid_region = 'TOTAL' and abs(energy_met_mwh - (select sum(energy_met_mwh) from silver_grid_zonal z2 where z2.delivery_date = silver_grid_zonal.delivery_date and z2.grid_region <> 'TOTAL')) > 1` -> **0**.
+- `select count(*) from silver_grid_zonal where grid_region = 'TOTAL' and abs(energy_met_mwh - (select sum(energy_met_mwh) from silver_grid_zonal z2 where z2.delivery_date = silver_grid_zonal.delivery_date and z2.grid_region <> 'TOTAL')) / energy_met_mwh > 0.0005` -> **0**.
 - `select count(*) from silver_grid_zonal where delivery_date = '2026-10-06'` -> **0** (expected gap).
 
 ### Task 6 — Singular quality tests
@@ -363,6 +364,7 @@ Reviewer criterion:
 - `grid_state`/`grid_zonal` keep daily grain and `delivery_date`; no synthetic daily timestamp.
 - `iex_state_dam.month` dropped as derived.
 - Reconciliation is a warn-level test because NLDC region assignment legitimately differs from the state-sum by up to ~2.3 %.
+- Within `silver_grid_zonal`, the `TOTAL` row is compared to the sum of the five regions at 0.05 % relative, not an absolute MWh tolerance: GRID reports `TOTAL` rounded to whole MU, so 4 dates legitimately differ by up to 0.46 MU (460 MWh).
 - `state_aliases.is_state` is pinned with `+column_types` rather than relying on CSV type inference.
 - `assert_state_alias_coverage` also checks seed `grid_region` == staging `region` for `grid_state`, so the seed cannot silently reassign a region.
 - The `justfile` is left unchanged; reviewer builds use the raw `uv run --directory dbt dbt …` form because `just` does not forward trailing flags.
