@@ -193,3 +193,13 @@ dbt-test:
 dbt-docs:
     # generate docs/catalog into dbt/target
     SILVER_ROOT="{{justfile_directory()}}/data/silver" uv run --directory dbt dbt docs generate --profiles-dir .
+
+# Seed the whole local lake (bronze -> silver -> gold) for the default Aug-Oct window.
+#
+# One script, dependency order, gap-driven: a re-run is a fast no-op. Logs land in
+# logs/; the newest ends with a step/status/seconds summary. See scripts/seed.sh for
+# the optional cron line.
+
+seed start="2026-08-01" end="2026-10-31":
+    # seed bronze, silver and gold end-to-end for the default window
+    ./scripts/seed.sh {{start}} {{end}}

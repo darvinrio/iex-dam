@@ -17,6 +17,9 @@ scratch/
 # Secrets
 .env
 
+# Seed run logs
+/logs/
+
 # Python Cache
 **__pycache__*
 .venv/
