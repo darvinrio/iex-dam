@@ -90,6 +90,29 @@ grid-state-parse-gaps start="2026-08-01" end="2026-10-31":
     # report dates that would be parsed, writes nothing
     uv run --directory src python -m parse.grid.state {{start}} {{end}} --dry-run
 
+# GRID-INDIA NLDC daily PSP parse of MOP_E Section A (Power Supply Position) into
+# per-date regional silver parquet.
+#
+# Same shape as `grid-state-parse`: `grid-zonal-parse` is the daily run (today in
+# IST), `-backfill` / `-refresh` are the same sync over an explicit range,
+# `-gaps` reports without writing. All are gap- and hash-driven, safe to re-run.
+
+grid-zonal-parse start="" end="":
+    # parse every stale or missing live bronze delivery date since last update
+    uv run --directory src python -m parse.grid.zonal {{start}} {{end}}
+
+grid-zonal-parse-backfill start="2026-08-01" end="2026-10-31":
+    # parse bronze dates between range, skips dates already up to date
+    uv run --directory src python -m parse.grid.zonal {{start}} {{end}}
+
+grid-zonal-parse-refresh start="2026-08-01" end="2026-10-31":
+    # re-parse every date in range regardless of stored hash
+    uv run --directory src python -m parse.grid.zonal {{start}} {{end}} --refresh
+
+grid-zonal-parse-gaps start="2026-08-01" end="2026-10-31":
+    # report dates that would be parsed, writes nothing
+    uv run --directory src python -m parse.grid.zonal {{start}} {{end}} --dry-run
+
 # IEX state-wise DSM ingest into the root bronze layer.
 #
 # Same one-code-path split as IEX/grid: `iex-state-ingest` is the daily cron

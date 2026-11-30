@@ -142,22 +142,3 @@ def parse_date(day: date, *, refresh: bool = False) -> FileResult:
         rows=frame.height,
         sha256=plan.sha,
     )
-
-
-# Temporary Task 1 entrypoint (removed in Task 3): parse one date for manual
-# verification, e.g. ``python -m parse.grid.zonal.parse 2026-10-27``.
-if __name__ == "__main__":
-    import sys
-
-    from ingest.grid.cli import configure_logging
-
-    configure_logging()
-    try:
-        result = parse_date(date.fromisoformat(sys.argv[1]))
-    except ParseError as exc:
-        logger.error(str(exc))
-        raise SystemExit(1) from exc
-    logger.info(
-        f"{result.delivery_date.isoformat()}: {result.status} "
-        f"{result.rows} rows -> {relative_path(result.path) if result.path else None}"
-    )

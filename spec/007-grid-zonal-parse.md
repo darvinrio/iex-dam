@@ -475,5 +475,5 @@ one is reviewed and committed.
 |---|---|---|---|
 | 0 | Spec reviewed and committed | c4ee117 | done |
 | 1 | One-date parse: A/B anchors + positional metrics + atomic parquet write | ac14aae | done |
-| 2 | Range parse: bronze date discovery + staleness/empty loop | | in progress |
+| 2 | Range parse: bronze date discovery + staleness/empty loop | fdd1ce6 | done |
 | 3 | CLI + `just grid-zonal-parse*` | | pending |
