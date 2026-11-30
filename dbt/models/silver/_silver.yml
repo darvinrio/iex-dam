@@ -303,10 +303,11 @@ models:
                 expression: ">= 0"
       - name: wind_gen_mwh
         description: >
-          Wind generation in MWh (`wind_gen_mu` MU x 1000). Deliberately nullable: NLDC reports
-          `-` for ER and NER on every date (182 of 546 rows), which stays NULL. The range test
-          only applies to non-null values.
+          Wind generation in MWh (`wind_gen_mu` MU x 1000). NLDC prints `-` for ER and NER on
+          every date (182 of 546 rows) and the source's own `TOTAL` equals `NR + SR + WR` to MU
+          rounding, so those two regions are coalesced to 0 rather than left NULL. Non-negative.
         data_tests:
+          - not_null
           - dbt_utils.expression_is_true:
               arguments:
                 expression: ">= 0"

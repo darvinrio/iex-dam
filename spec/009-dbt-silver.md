@@ -1,14 +1,15 @@
 # dbt Silver Layer
 
-**Spec revision: 3**
+**Spec revision: 4**
 
 ## Spec revisions
 
 | Rev | Date | Change |
 |---|---|---|
 | 1 | 2026-11-30 | Initial spec: four conformed silver views, state-alias seed, canonical IST interval timestamps, unit normalisation, gap/coverage/uniqueness tests. The grid `2026-10-06` hole is deliberately left unfilled so the date-gap test has a known failing case. |
-| 3 | 2026-11-30 | Corrected the Task 5 `TOTAL` parity criterion: a `> 1` MWh tolerance is impossible because GRID rounds the `TOTAL` row to whole MU (4 dates differ by 0.06–0.46 MU = 60–460 MWh). The check is now 0.05 % relative. Recorded Task 4's commit. |
 | 2 | 2026-11-30 | Corrected Task 1 reviewer counts (`distinct raw_state` is 53, not 80 — 27 names are byte-identical across the two sources; `is_state` is 68, not 66 — `iex_state` has 35 state/UT rows that collapse to 33 canonical labels). Reviewer commands now use the raw `SILVER_ROOT=… uv run --directory dbt dbt …` form because `just` does not forward trailing `--exclude`/`--select` args. Seed types pinned via `+column_types`. `assert_state_alias_coverage` also asserts seed `grid_region` agrees with staging `region`. Added a Task/Commit/Status table. |
+| 3 | 2026-11-30 | Corrected the Task 5 `TOTAL` parity criterion: a `> 1` MWh tolerance is impossible because GRID rounds the `TOTAL` row to whole MU (4 dates differ by 0.06–0.46 MU = 60–460 MWh). The check is now 0.05 % relative. Recorded Task 4's commit. |
+| 4 | 2026-11-30 | `silver_grid_zonal.wind_gen_mwh` is `coalesce(x, 0)`, not nullable. The source's own `TOTAL` equals `NR + SR + WR` to MU rounding on all but two dates (residual 0.40 / 0.44 MU), so ER/NER `-` already means zero wind. Keeps the ML feature column non-null. |
 
 ## Overall task
 
@@ -222,7 +223,7 @@ Grain: `(state_raw, delivery_date)` unique.
 | `max_demand_met_mw` | DOUBLE | passthrough |
 | `energy_met_mwh` | DOUBLE | `x 1000` |
 | `hydro_gen_mwh` | DOUBLE | `x 1000` |
-| `wind_gen_mwh` | DOUBLE | `x 1000`, nullable (NER/ER report `-`) |
+| `wind_gen_mwh` | DOUBLE | coalesce(`wind_gen_mu`, 0) `x 1000`; NLDC's `-` for ER/NER means 0 wind |
 | `solar_gen_mwh` | DOUBLE | `x 1000` |
 | `energy_shortage_mwh` | DOUBLE | `x 1000` |
 | `source_file` | VARCHAR | passthrough |
@@ -239,7 +240,7 @@ Grain: `(grid_region, delivery_date)` unique. `TOTAL` stays.
 | `silver_iex_dam` | unique `interval_start_ist`; not_null `delivery_date`, `time_period`, `interval_start_ist`, `interval_end_ist`, `mcp_rs_mwh`, `mcv_mwh`; accepted_range `mcp_rs_mwh` >= 0 |
 | `silver_iex_state_dam` | unique_combination `(state_raw, interval_start_ist)`; not_null all keys + `price_rs_mwh`, `cleared_buy_mwh`; accepted_range `price_rs_mwh` >= 0 |
 | `silver_grid_state` | unique_combination `(state_raw, delivery_date)`; not_null `state_canonical`, `is_state`, `grid_region`, `energy_met_mwh`; `dbt_utils.expression_is_true` `energy_met_mwh >= 0`, `energy_shortage_mwh >= 0`, `max_demand_shortage_mw >= 0` (not `od_ud_mwh` — it is signed) |
-| `silver_grid_zonal` | unique_combination `(grid_region, delivery_date)`; not_null `demand_met_mw`, `energy_met_mwh`; `expression_is_true` energy/generation >= 0 where not null |
+| `silver_grid_zonal` | unique_combination `(grid_region, delivery_date)`; not_null `demand_met_mw`, `energy_met_mwh`, `wind_gen_mwh`; `expression_is_true` energy/generation >= 0 |
 
 `state_aliases.is_state` is pinned to `boolean` with `+column_types` in `dbt_project.yml`, so the column contract does not depend on CSV type inference.
 
@@ -324,7 +325,8 @@ Reviewer criterion:
 
 - `select count(*), count(distinct delivery_date), count(distinct grid_region) from silver_grid_zonal` -> **546 | 91 | 6**.
 - `select count(*) from silver_grid_zonal where is_total` -> **91**.
-- `select count(*) from silver_grid_zonal where grid_region <> 'TOTAL' and wind_gen_mwh is null` -> **182**.
+- `select count(*) from silver_grid_zonal where wind_gen_mwh is null` -> **0**.
+- `select count(*) from silver_grid_zonal where grid_region in ('ER','NER') and wind_gen_mwh <> 0` -> **0** (182 rows, all coalesced `-`).
 - `select count(*) from silver_grid_zonal where grid_region = 'TOTAL' and abs(energy_met_mwh - (select sum(energy_met_mwh) from silver_grid_zonal z2 where z2.delivery_date = silver_grid_zonal.delivery_date and z2.grid_region <> 'TOTAL')) / energy_met_mwh > 0.0005` -> **0**.
 - `select count(*) from silver_grid_zonal where delivery_date = '2026-10-06'` -> **0** (expected gap).
 
@@ -365,6 +367,7 @@ Reviewer criterion:
 - `iex_state_dam.month` dropped as derived.
 - Reconciliation is a warn-level test because NLDC region assignment legitimately differs from the state-sum by up to ~2.3 %.
 - Within `silver_grid_zonal`, the `TOTAL` row is compared to the sum of the five regions at 0.05 % relative, not an absolute MWh tolerance: GRID reports `TOTAL` rounded to whole MU, so 4 dates legitimately differ by up to 0.46 MU (460 MWh).
+- `silver_grid_zonal.wind_gen_mwh` coalesces the source `-` to 0 instead of NULL. Evidence: `TOTAL` wind equals `NR + SR + WR` on 89 of 91 dates and differs by 0.40 / 0.44 MU (whole-MU rounding) on the other two, so the feed already counts ER/NER as zero wind. Tradeoff accepted: a genuine reporting outage would look like 0; revisit only if NLDC starts publishing ER/NER wind.
 - `state_aliases.is_state` is pinned with `+column_types` rather than relying on CSV type inference.
 - `assert_state_alias_coverage` also checks seed `grid_region` == staging `region` for `grid_state`, so the seed cannot silently reassign a region.
 - The `justfile` is left unchanged; reviewer builds use the raw `uv run --directory dbt dbt …` form because `just` does not forward trailing flags.
