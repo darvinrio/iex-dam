@@ -113,7 +113,18 @@ flowchart TB
 * DBT Silver layer performs first level of transformations, standardizing timestamps and state aliases.
 * DBT Gold layer combines tables from DBT Silver to prepare Feature set. 
 * Published timestamp act as gate for which revision is used for building features. 
-* Feature combination is done such as:
+* Every silver model has the following metadata to trackback the values
+  ```sql
+    source_file,
+    published_ist,
+    published_source,
+    revision,
+    first_ingested_at,
+    last_ingested_at,
+    sha256,
+    is_latest_revision
+  ```
+* Feature combination is done such as (psuedocode):
     ```sql
     IEX_DAM i join GRID g 
         -- GRID settlements from 2 days ago as feature
