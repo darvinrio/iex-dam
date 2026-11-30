@@ -24,8 +24,10 @@ SHEET_NAME = "MOP_E"
 # Position in States`` title above it is absent on some dates, so it is not used.
 HEADER_LABELS = ("Region", "States")
 
-# The next section header (e.g. ``D. Transnational Exchanges``) ends the block.
-SECTION_RE = r"^[A-Z]\.\s"
+# The ``D. Transnational Exchanges`` header row ends the block, and its title is
+# matched exactly: a renamed or reordered section is a reviewable failure, not a
+# silently truncated (or over-long) entity list.
+SECTION_D = "D. Transnational Exchanges (MU) - Import(+ve)/Export(-ve)"
 
 # Column indices of the six metric cells kept as payload, in schema order.
 METRIC_INDICES = (2, 3, 4, 5, 6, 8)
@@ -151,7 +153,7 @@ __all__ = [
     "OUTPUT_SCHEMA",
     "PARSED_AT_KEY",
     "PROVENANCE",
-    "SECTION_RE",
+    "SECTION_D",
     "SHEET_NAME",
     "SILVER_SOURCE_DIR",
     "SOURCE",

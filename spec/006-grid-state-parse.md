@@ -9,6 +9,7 @@
 | 1 | 2026-11-30 | Initial spec: one parquet per bronze date under `silver/grid/state/`, header-anchored Section C extraction, verbatim text schema, constant state→region map, bronze-hash staleness via parquet metadata, non-blocking failures, CLI and just targets. |
 | 2 | 2026-11-30 | Corrected against a re-verification of all 91 live workbooks: 2026-10-27 is a 39-row file (not 40), the 39-row `Bulk Consumer_*` layout starts at 2026-09-29 (not 09-30) and 08-01's last row is `Tripura`; `STATE_REGION` is 44 normalized keys from 45 raw spellings; 2026-10-06 has no live bronze, so a range run legitimately logs one missing-date WARNING; the Task 1 hash check compares against the live bytes, not the manifest. |
 | 3 | 2026-11-30 | The workbook open is clamped to a broad exception tuple, not `XLRDError` alone: xlrd 2.x raises `IndexError` on a truncated OLE2 sector table and `TypeError` on zero bytes, and both must be non-blocking per-date failures rather than a crashed range. The temporary Task 1 `python -m parse.grid.state.parse DATE` entrypoint stays as written. |
+| 4 | 2026-11-30 | Section C's end anchor is the exact `D. Transnational Exchanges (MU) - Import(+ve)/Export(-ve)` title (located by the `D.` prefix, then compared whitespace-collapsed), replacing the generic `^[A-Z]\.\s` rule. A renamed, reordered or missing `D.` section now fails that date instead of silently truncating or over-running the entity block. The `Region \| States` start anchor is unchanged (first two cells only); the header row is not matched as a whole. |
 
 ## Overall task
 
@@ -248,7 +249,7 @@ an entity, and the fix is a one-line map entry.
 | `DATASET` | `state` |
 | `SHEET_NAME` | `MOP_E` |
 | `HEADER_LABELS` | `("Region", "States")` |
-| `SECTION_RE` | `^[A-Z]\.\s` — the next section header that ends the block |
+| `SECTION_D` | `D. Transnational Exchanges (MU) - Import(+ve)/Export(-ve)` — the exact title of the row that ends the block |
 | `METRIC_INDICES` | `(2, 3, 4, 5, 6, 8)` |
 | `COLUMNS` | `state`, `max_demand_met_mw`, `max_demand_shortage_mw`, `energy_met_mu`, `drawal_schedule_mu`, `od_ud_mu`, `energy_shortage_mu` |
 | `PROVENANCE` | `region`, `delivery_date` (`pl.Date`), `source_file` |
@@ -283,9 +284,11 @@ Behaviour:
      `XLRDError` for a non-OLE2/HTML file, but `IndexError` for a truncated OLE2 sector
      table and `TypeError` for zero bytes, and all three must be per-date failures.
    - Find the header row where col 0 is `Region` and col 1 is `States`. Absent → `ParseError`.
-   - Scan forward to the first row whose col 0 matches `^[A-Z]\.\s` (or end of sheet), then keep
-     every row in that span whose col 1 (entity) is non-empty. This tolerates the 2026-09-29
-     internal blank rows and both 39- and 40-row layouts.
+   - Scan forward to the row whose col 0 starts with `D.`; its whitespace-collapsed title must
+     equal `SECTION_D` exactly, and a renamed/reordered title or a missing `D.` row is a
+     `ParseError`. Keep every row between the header and that row whose col 1 (entity) is
+     non-empty, which tolerates the 2026-09-29 internal blank rows and both 39- and 40-row
+     layouts.
    - Require `sheet.ncols >= 9`; a kept row shorter than 9 cells is a structural deviation.
      Zero kept rows is `empty`, not a failure.
    - Resolve `region` through the normalized `STATE_REGION` map. Collect every unknown name and
@@ -446,9 +449,11 @@ Human reviewer criterion:
 - The parser package is `src/parse/grid/state/`, not `src/parse/grid_state/`, because the same
   workbooks feed a second dataset: `grid/zonal` will sit beside it, and silver keeps one root per
   dataset (`silver/grid/state`, `silver/grid/zonal`) so a dbt glob cannot mix schemas.
-- Table extraction is header-anchored (`Region | States`) and ends at the next `^[A-Z]\.` section,
-  not a fixed `slice(18, 41)`: the leading blank count, the 39/40 entity counts and the 2026-09-29
-  internal blank rows all move the block.
+- Table extraction is header-anchored (`Region | States`) and ends at the exact `D. Transnational
+  Exchanges (MU) - Import(+ve)/Export(-ve)` row, not a fixed `slice(18, 41)` and not the next
+  `^[A-Z]\.` header: the leading blank count, the 39/40 entity counts and the 2026-09-29 internal
+  blank rows all move the block, and a renamed/reordered `D.` section must fail the date rather
+  than silently truncate or over-run the entity list.
 - Declared ten-column schema: seven payload cells verbatim `Utf8` plus `region: String`,
   `delivery_date: Date`, `source_file: String`. No numeric casting, no value validation.
 - `xlrd` (added to `src/pyproject.toml`) is the only reader: the file is OLE2 `.xls`, which

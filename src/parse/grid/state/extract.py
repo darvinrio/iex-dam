@@ -1,11 +1,11 @@
 """``MOP_E`` Section C -> payload rows. Structural checks only, no value validation.
 
 The block is anchored on the ``Region | States`` header rather than on a row
-number: the ``C. Power Supply Position in States`` title above it is absent on
-some dates, the leading blank count moves, and there are 39 or 40 entity rows
-depending on the date. It ends at the next ``^[A-Z]\\.`` section header
-(``D. Transnational Exchanges``), which tolerates blank rows *inside* the block
-(2026-09-29 has three).
+number: the count of blank rows above it moves between files, and there are 39 or
+40 entity rows depending on the date. It ends at the ``D. Transnational
+Exchanges`` header, matched exactly, which tolerates blank rows *inside* the block
+(2026-09-29 has three) and fails loudly if that section is renamed, reordered or
+missing.
 
 Every entity's six metric cells are returned verbatim as text; interpreting them
 is dbt's job. Region is not read from the workbook (the label sits mid-block and
@@ -14,7 +14,6 @@ xlrd reports no merged cells) but resolved from the constant map.
 
 from __future__ import annotations
 
-import re
 import struct
 from datetime import date
 
@@ -24,7 +23,7 @@ from xlrd.biffh import XLRDError
 from parse.grid.state.constants import (
     HEADER_LABELS,
     METRIC_INDICES,
-    SECTION_RE,
+    SECTION_D,
     SHEET_NAME,
     STATE_REGION,
     normalize,
@@ -34,8 +33,6 @@ from parse.grid.state.models import ParseError
 # The widest column this parser reads is ``METRIC_INDICES[-1]`` (column 8), so a
 # row needs nine cells to be a Section C entity row.
 _REQUIRED_CELLS = max(METRIC_INDICES) + 1
-
-_SECTION = re.compile(SECTION_RE)
 
 # xlrd surfaces different exceptions per corruption mode: ``XLRDError`` for a
 # non-OLE2/HTML file, ``IndexError`` for a truncated sector table, ``TypeError``
@@ -78,12 +75,25 @@ def _header_row(rows: list[list[str]], label: str) -> int:
     )
 
 
-def _section_start(rows: list[list[str]], header: int) -> int:
-    """The ``A.``/``B.``/... row that ends Section C, or the end of the sheet."""
+def _section_end(rows: list[list[str]], header: int, label: str) -> int:
+    """The ``D. Transnational Exchanges`` row that ends Section C.
+
+    Located by the ``D.`` prefix, then required to carry exactly the expected
+    title: a renamed or reordered section must fail this date, never silently
+    shrink or grow the entity block.
+    """
+    expected = " ".join(SECTION_D.split())
     for index in range(header + 1, len(rows)):
-        if rows[index] and _SECTION.match(rows[index][0]):
-            return index
-    return len(rows)
+        cells = rows[index]
+        if not cells or not cells[0].startswith("D."):
+            continue
+        if " ".join(cells[0].split()) != expected:
+            raise ParseError(
+                f"{label}: unexpected section header after Section C: "
+                f"{cells[0]!r}, expected {SECTION_D!r}"
+            )
+        return index
+    raise ParseError(f"{label}: no {SECTION_D!r} header after Section C")
 
 
 def extract_rows(data: bytes, day: date) -> list[list[str]]:
@@ -96,8 +106,9 @@ def extract_rows(data: bytes, day: date) -> list[list[str]]:
     a failure.
 
     Raises ``ParseError`` (with ``day`` in the message) when the workbook cannot
-    be opened, has no ``MOP_E`` sheet or ``Region | States`` header, a kept row
-    is narrower than nine cells, or an entity name is absent from the region map.
+    be opened, has no ``MOP_E`` sheet or ``Region | States`` header, has no
+    exactly-titled ``D.`` section header after Section C, a kept row is narrower
+    than nine cells, or an entity name is absent from the region map.
     """
     label = day.isoformat()
     sheet = _sheet(_open(data, label), label)
@@ -110,7 +121,7 @@ def extract_rows(data: bytes, day: date) -> list[list[str]]:
 
     rows = _cells(sheet)
     header = _header_row(rows, label)
-    end = _section_start(rows, header + 1)
+    end = _section_end(rows, header, label)
 
     payload: list[list[str]] = []
     unknown: list[str] = []
