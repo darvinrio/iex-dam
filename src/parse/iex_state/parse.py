@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime
-from pathlib import Path
 
 import polars as pl
 from loguru import logger
@@ -25,7 +24,7 @@ from ingest.iex_state.store import bronze_path
 from ingest.iex_state.sync import STATE_BY_SLUG
 from parse.iex_state.constants import COLUMNS, OUTPUT_SCHEMA
 from parse.iex_state.extract import extract_rows
-from parse.iex_state.models import FileResult, ParseError
+from parse.iex_state.models import FileResult, ParseError, Plan
 from parse.iex_state.store import (
     relative_path,
     remove_parquet,
@@ -47,12 +46,15 @@ def _form_value(month: str, state: str) -> str:
     return form_value
 
 
-def _payload(month: str, state: str) -> tuple[str, Path, bytes, str]:
-    """Resolve the live bronze page for a state-month and hash its payload.
+def plan_state_month(month: str, state: str, *, refresh: bool = False) -> Plan:
+    """Decide what a state-month needs by reading its bronze page exactly once.
 
-    Shared by the real parse and the dry-run classifier, so "which bytes, and
-    are they readable" is decided in one place. Raises ``ParseError`` for an
-    unknown slug, an unreadable file, or a page with no usable table region.
+    Resolves the slug to the live bronze path, hashes the payload and, only when
+    the parquet is stale, extracts the table rows. Both the real parse and the
+    dry-run preview branch on this one decision, so they cannot drift apart.
+
+    Raises :class:`ParseError` for an unknown slug, an unreadable file, a page
+    with no usable table region, or a row with the wrong number of cells.
     """
     label = f"{month} {state}"
     form_value = _form_value(month, state)
@@ -69,7 +71,34 @@ def _payload(month: str, state: str) -> tuple[str, Path, bytes, str]:
         # No ``table#example`` payload region: unreadable page, a per-file failure.
         raise ParseError(f"{label}: {exc}") from exc
 
-    return form_value, bronze, data, sha
+    existing = silver_path(month, state)
+    prior_sha = stored_sha(existing) if existing.is_file() else None
+
+    if not refresh and prior_sha == sha:
+        return Plan(
+            month=month,
+            state=state,
+            form_value=form_value,
+            bronze=bronze,
+            existing=existing,
+            sha=sha,
+            prior_sha=prior_sha,
+            status="unchanged",
+            rows=[],
+        )
+
+    rows = extract_rows(data, label)
+    return Plan(
+        month=month,
+        state=state,
+        form_value=form_value,
+        bronze=bronze,
+        existing=existing,
+        sha=sha,
+        prior_sha=prior_sha,
+        status="empty" if not rows else "parse",
+        rows=rows,
+    )
 
 
 def _frame(
@@ -97,52 +126,47 @@ def parse_state_month(
 ) -> FileResult:
     """Parse one live bronze page into ``silver/iex_state/DAM/<month>/<slug>.parquet``.
 
-    Staleness is bronze-hash based: a parquet whose ``source_sha256`` equals the
-    current ``content_hash`` is left untouched unless ``refresh`` is set. A
-    zero-row payload writes nothing and removes any parquet left from an earlier
-    revision. Structural failures raise :class:`ParseError`; the caller decides
-    whether to continue.
+    Applies :func:`plan_state_month`: an unchanged hash is left untouched, a
+    zero-row payload writes nothing (and removes any parquet left from an earlier
+    revision), anything else is written atomically. Structural failures raise
+    :class:`ParseError` from the plan; the caller decides whether to continue.
     """
-    label = f"{month} {state}"
-    form_value, bronze, data, sha = _payload(month, state)
+    plan = plan_state_month(month, state, refresh=refresh)
+    label = f"{plan.month} {plan.state}"
 
-    existing = silver_path(month, state)
-    prior_sha = stored_sha(existing) if existing.is_file() else None
-
-    if not refresh and prior_sha == sha:
-        logger.debug(f"{label}: up to date ({sha[:8]})")
+    if plan.status == "unchanged":
+        logger.debug(f"{label}: up to date ({plan.sha[:8]})")
         return FileResult(
-            month=month,
-            state=state,
+            month=plan.month,
+            state=plan.state,
             status="unchanged",
-            path=existing,
+            path=plan.existing,
             rows=0,
-            sha256=sha,
+            sha256=plan.sha,
         )
 
-    rows = extract_rows(data, label)
-    if not rows:
-        removed = remove_parquet(month, state)
+    if plan.status == "empty":
+        removed = remove_parquet(plan.month, plan.state)
         note = " (removed stale parquet)" if removed else ""
         logger.info(f"{label}: 0 rows, skipped{note}")
         return FileResult(
-            month=month,
-            state=state,
+            month=plan.month,
+            state=plan.state,
             status="empty",
             path=None,
             rows=0,
-            sha256=sha,
+            sha256=plan.sha,
         )
 
-    frame = _frame(rows, month, state, form_value, bronze)
+    frame = _frame(plan.rows, plan.month, plan.state, plan.form_value, plan.bronze)
     path = write_parquet(
         frame,
-        month,
-        state,
-        source_sha=sha,
-        source_path=relative_path(bronze),
+        plan.month,
+        plan.state,
+        source_sha=plan.sha,
+        source_path=relative_path(plan.bronze),
     )
-    if prior_sha is not None and prior_sha != sha:
+    if plan.prior_sha is not None and plan.prior_sha != plan.sha:
         logger.warning(
             f"{label}: superseded bronze revision, rewrote "
             f"{frame.height} rows -> {relative_path(path)}"
@@ -152,29 +176,13 @@ def parse_state_month(
             f"{label}: written {frame.height} rows -> {relative_path(path)}"
         )
     return FileResult(
-        month=month,
-        state=state,
+        month=plan.month,
+        state=plan.state,
         status="written",
         path=path,
         rows=frame.height,
-        sha256=sha,
+        sha256=plan.sha,
     )
-
-
-def classify_state_month(month: str, state: str, *, refresh: bool = False) -> str:
-    """What :func:`parse_state_month` would do, without writing anything.
-
-    Returns ``"up to date"``, ``"empty"``, or ``"parse"``. Extracting rows to
-    tell ``empty`` from ``parse`` is cheap and keeps the dry run honest. Raises
-    :class:`ParseError` for an unknown slug or an unreadable/deviant payload.
-    """
-    _, _, data, sha = _payload(month, state)
-    existing = silver_path(month, state)
-    if not refresh and existing.is_file() and stored_sha(existing) == sha:
-        return "up to date"
-
-    rows = extract_rows(data, f"{month} {state}")
-    return "empty" if not rows else "parse"
 
 
 def _main(argv: list[str] | None = None) -> int:

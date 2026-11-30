@@ -27,7 +27,7 @@ from ingest.iex_state.sync import (
     expected_state_months,
 )
 from parse.iex_state.models import Failure, ParseError, ParseReport
-from parse.iex_state.parse import classify_state_month, parse_state_month
+from parse.iex_state.parse import parse_state_month, plan_state_month
 
 
 def _missing_state_months(start: date, end: date) -> list[tuple[str, str]]:
@@ -84,15 +84,15 @@ def parse_range(
     for month, state in candidates:
         if dry_run:
             try:
-                action = classify_state_month(month, state, refresh=refresh)
+                status = plan_state_month(month, state, refresh=refresh).status
             except ParseError as exc:
                 logger.error(str(exc))
                 failed.append(Failure(month=month, state=state, reason=str(exc)))
                 continue
-            if action == "up to date":
+            if status == "unchanged":
                 unchanged += 1
                 logger.info(f"{month} {state}: up to date")
-            elif action == "empty":
+            elif status == "empty":
                 empty += 1
                 logger.info(f"{month} {state}: would be empty (0 rows)")
             else:
