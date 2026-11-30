@@ -16,7 +16,7 @@ from ingest.iex.hashing import content_hash
 from ingest.iex.store import bronze_path
 from parse.iex.constants import COLUMNS
 from parse.iex.extract import extract_records
-from parse.iex.models import FileResult
+from parse.iex.models import FileResult, ParseError
 from parse.iex.store import (
     relative_path,
     remove_parquet,
@@ -47,7 +47,11 @@ def parse_day(day: date, *, refresh: bool = False) -> FileResult:
     """
     bronze = bronze_path(day)
     data = bronze.read_bytes()
-    sha = content_hash(data)
+    try:
+        sha = content_hash(data)
+    except ValueError as exc:
+        # No ``2:`` payload row: unreadable payload, a per-day failure.
+        raise ParseError(f"{day.isoformat()}: {exc}") from exc
     existing = silver_path(day)
 
     if not refresh and existing.is_file() and stored_sha(existing) == sha:
@@ -98,7 +102,6 @@ if __name__ == "__main__":
     import sys
 
     from ingest.iex.cli import configure_logging, parse_cli_date
-    from parse.iex.models import ParseError
 
     configure_logging()
     parser = argparse.ArgumentParser(prog="python -m parse.iex.parse")

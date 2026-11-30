@@ -332,7 +332,7 @@ previous one is reviewed and committed.
 
 | # | Task | Commit | Status |
 |---|---|---|---|
-| 0 | Spec reviewed and committed | — | pending |
-| 1 | One-file parse: config + extract + schema + atomic parquet write | — | pending |
+| 0 | Spec reviewed and committed | `d949351` | done |
+| 1 | One-file parse: config + extract + schema + atomic parquet write | `699004a` | done |
 | 2 | Range parse: bronze discovery + staleness/gap/empty loop | — | pending |
 | 3 | CLI + `just parse` / `parse-backfill` / `parse-refresh` / `parse-gaps` | — | pending |
