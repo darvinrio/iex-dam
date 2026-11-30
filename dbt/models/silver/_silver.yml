@@ -1,0 +1,385 @@
+version: 2
+
+seeds:
+  - name: state_aliases
+    description: >
+      Hand-maintained state / entity dimension. One row per `(source, raw_state)`: 35 IEX
+      DSM bid areas and 45 GRID-INDIA entities. The row is the join key for silver; the
+      canonicalisation groups (`goa`, `dnhdd`, `jandk`) are documented in `spec/009-dbt-silver.md`
+      and explained per row in `notes`. No rows are merged: silver keeps the source grain and
+      only adds `state_canonical` plus attributes.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [source, raw_state]
+    columns:
+      - name: source
+        description: Which staging tree the raw name comes from (`iex_state` or `grid_state`).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['iex_state', 'grid_state']
+      - name: raw_state
+        description: >
+          Verbatim source string. This is the join key, so it must never be normalised.
+        data_tests: [not_null]
+      - name: state_canonical
+        description: >
+          Single analysis label. Official full names, with the explicit exceptions `DNHDD`,
+          `J&K` and `RIL Jamnagar`. Repeated across combination groups: `Goa (South)` and
+          `Goa (West)` both map to `Goa`.
+        data_tests: [not_null]
+      - name: combination_group
+        description: >
+          Non-empty only for the deliberate multi-row combinations: `goa`, `dnhdd`, `jandk`.
+          Every non-empty group is explained in `notes` and in the spec.
+      - name: entity_kind
+        description: >
+          `state` / `union_territory` for the state universe; `private_genco`,
+          `central_sector`, `bulk_consumer`, `railways` for GRID non-state entities.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - state
+                  - union_territory
+                  - private_genco
+                  - central_sector
+                  - bulk_consumer
+                  - railways
+      - name: is_state
+        description: >
+          TRUE for states and union territories only. 33 GRID entities per date, and all 35
+          IEX rows (which collapse to 33 canonical labels). Type pinned to BOOLEAN via
+          `+column_types` in `dbt_project.yml`.
+        data_tests: [not_null]
+      - name: grid_region
+        description: >
+          Grid region of the entity, used as the canonical region attribute everywhere.
+          `grid_state.region` is replaced by this column in silver.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ER', 'NER', 'NR', 'SR', 'WR']
+      - name: notes
+        description: >
+          Rationale. Required (non-empty) for every row with a `combination_group`; may be
+          empty for plain one-to-one names.
+
+models:
+  - name: silver_iex_dam
+    description: >
+      IEX day-ahead market, one row per 15-minute delivery period. Derivation only: the
+      interval timestamps are built from `delivery_date` + `time_period`, every MW measure is
+      converted to MWh over the 15-minute period, and `congestion` becomes a boolean. No
+      filtering, no aggregation.
+    data_tests:
+      - no_gaps:
+          arguments:
+            timestamp_column: interval_start_ist
+            gap_seconds: 900
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: "{{ ref('stg_iex_dam') }}"
+    columns:
+      - name: delivery_date
+        description: Delivery date in IST (passthrough).
+        data_tests: [not_null]
+      - name: time_period
+        description: >
+          Canonical `HH:MM-HH:MM` string with the source's spaces removed. The final period of
+          the day keeps the literal `24:00` end.
+        data_tests: [not_null]
+      - name: interval_start_ist
+        description: >
+          Naive IST wall clock: `delivery_date` + start of `time_period`. Never carries a zone
+          or offset in the type.
+        data_tests:
+          - not_null
+          - unique
+      - name: interval_end_ist
+        description: >
+          `interval_start_ist + 15 minutes`. Always derived this way, because the source's
+          `24:00` end cannot be parsed as a time.
+        data_tests: [not_null]
+      - name: purchase_bid_mwh
+        description: Purchase bid in MWh (`purchase_bid` MW x 0.25).
+      - name: sell_bid_mwh
+        description: Sell bid in MWh (`sell_bid` MW x 0.25).
+      - name: mcv_mwh
+        description: Market clearing volume in MWh (`mcv` MW x 0.25).
+        data_tests: [not_null]
+      - name: final_scheduled_volume_mwh
+        description: Final scheduled volume in MWh (`final_scheduled_volume` MW x 0.25).
+      - name: mcp_rs_mwh
+        description: Market clearing price in Rs/MWh (passthrough).
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: is_congested
+        description: TRUE when the source `congestion` is `YES`.
+      - name: source_file
+        description: Bronze file the row was parsed from.
+
+  - name: silver_iex_state_dam
+    description: >
+      IEX state-wise DSM clearing, one row per `(state_raw, interval_start_ist)`. Derivation
+      only: interval timestamps from `delivery_date` + `time_period`, MW cleared volumes to
+      MWh over the 15-minute period, and the seed's canonical label + attributes attached.
+      No row merging: `Goa (South)`/`Goa (West)` and the two DNHDD halves stay as separate
+      rows that share a `state_canonical`. The source `month` column is dropped as fully
+      derivable from `delivery_date`.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [state_raw, interval_start_ist]
+      - no_gaps:
+          arguments:
+            timestamp_column: interval_start_ist
+            gap_seconds: 900
+            partition_columns: [state_raw]
+      - distinct_per_group_between:
+          arguments:
+            group_by_columns: [delivery_date]
+            column_name: state_canonical
+            min_count: 33
+            max_count: 33
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: "{{ ref('stg_iex_state_dam') }}"
+    columns:
+      - name: delivery_date
+        description: Delivery date in IST (passthrough).
+        data_tests: [not_null]
+      - name: time_period
+        description: Canonical `HH:MM-HH:MM` string with any source spaces removed.
+        data_tests: [not_null]
+      - name: interval_start_ist
+        description: >
+          Naive IST wall clock: `delivery_date` + start of `time_period`. Never carries a zone
+          or offset in the type.
+        data_tests: [not_null]
+      - name: interval_end_ist
+        description: >
+          `interval_start_ist + 15 minutes`. Always derived this way, because the source's
+          `24:00` end cannot be parsed as a time.
+        data_tests: [not_null]
+      - name: state_raw
+        description: >
+          State / bid area name verbatim from the source. This is the grain key for the model
+          and the seed join key, so it is never normalised.
+        data_tests: [not_null]
+      - name: state_canonical
+        description: >
+          Single analysis label from the seed. 33 distinct values over the 35 raw names:
+          `Goa (South)`/`Goa (West)` both map to `Goa`, and the two DNHDD halves both map to
+          `DNHDD`.
+        data_tests: [not_null]
+      - name: entity_kind
+        description: From the seed; `state` or `union_territory` for this source.
+        data_tests: [not_null]
+      - name: is_state
+        description: From the seed. Always TRUE for this source, which only reports states/UTs.
+        data_tests: [not_null]
+      - name: grid_region
+        description: From the seed, not from the IEX source (which carries no region).
+        data_tests: [not_null]
+      - name: bid_area
+        description: Bid area code as reported (`S1`, `N2`, ...).
+      - name: cleared_buy_mwh
+        description: Cleared buy volume in MWh (`cleared_buy_mw` MW x 0.25).
+        data_tests: [not_null]
+      - name: cleared_sell_mwh
+        description: Cleared sell volume in MWh (`cleared_sell_mw` MW x 0.25).
+      - name: price_rs_mwh
+        description: DSM clearing price in Rs/MWh (passthrough).
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: source_file
+        description: Bronze file the row was parsed from.
+
+  - name: silver_grid_state
+    description: >
+      GRID-INDIA state-wise power supply position, one row per `(state_raw, delivery_date)`.
+      Derivation only: every MU measure is converted to MWh, and the seed's canonical label,
+      entity kind, state flag and `grid_region` are attached. The source `region` column is
+      replaced by the seed's `grid_region`. All 45 entities are kept, including the 12
+      non-state ones (`is_state = false`); filtering the state universe is gold's job.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [state_raw, delivery_date]
+      - no_gaps:
+          config:
+            tags: [gap]
+          arguments:
+            timestamp_column: delivery_date
+            gap_seconds: 86400
+      - rows_per_group_between:
+          arguments:
+            group_by_columns: [delivery_date]
+            min_rows: 33
+            max_rows: 33
+            row_condition: "is_state"
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: "{{ ref('stg_grid_state') }}"
+    columns:
+      - name: delivery_date
+        description: Delivery date (already DATE in the source).
+        data_tests: [not_null]
+      - name: state_raw
+        description: >
+          Entity name verbatim from the source, including non-state entities (DVC, BALCO,
+          Bulk Consumer_* ISTS, ...). This is the grain key and the seed join key, so it is
+          never normalised.
+        data_tests: [not_null]
+      - name: state_canonical
+        description: >
+          Single analysis label from the seed. 44 distinct values over the 45 raw names, because
+          `DNHDDPDCL` and the state `DNHDD` collapse onto one label and `RIL JAMNAGAR` is casing
+          only. Non-state entities keep their own name as the label.
+        data_tests: [not_null]
+      - name: entity_kind
+        description: >
+          From the seed: `state` / `union_territory` for the 33 state/UT entities, plus
+          `private_genco`, `central_sector`, `bulk_consumer`, `railways` for the 12 others.
+        data_tests: [not_null]
+      - name: is_state
+        description: >
+          From the seed. Exactly 33 TRUE rows per delivery date, on every one of the 91 dates.
+        data_tests: [not_null]
+      - name: grid_region
+        description: >
+          From the seed, replacing the source `region`. One of `ER`, `NER`, `NR`, `SR`, `WR`.
+        data_tests: [not_null]
+      - name: max_demand_met_mw
+        description: Maximum demand met in MW (passthrough).
+      - name: max_demand_shortage_mw
+        description: Maximum demand shortage in MW (passthrough). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: energy_met_mwh
+        description: Energy met in MWh (`energy_met_mu` MU x 1000). Non-negative.
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: drawal_schedule_mwh
+        description: Drawal schedule in MWh (`drawal_schedule_mu` MU x 1000).
+      - name: od_ud_mwh
+        description: >
+          Over-drawal / under-drawal in MWh (`od_ud_mu` MU x 1000). Signed and deliberately not
+          range-tested: negative values are a legitimate deficit.
+      - name: energy_shortage_mwh
+        description: Energy shortage in MWh (`energy_shortage_mu` MU x 1000). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: source_file
+        description: Bronze file the row was parsed from.
+
+  - name: silver_grid_zonal
+    description: >
+      GRID-INDIA regional power supply position, one row per `(grid_region, delivery_date)`.
+      Derivation only: every MU measure is converted to MWh and the redundant `region = 'TOTAL'`
+      aggregate row is kept but labelled with `is_total`, because excluding it is gold's job.
+      This tree carries no state or entity, so no seed join happens here.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [grid_region, delivery_date]
+      - no_gaps:
+          config:
+            tags: [gap]
+          arguments:
+            timestamp_column: delivery_date
+            gap_seconds: 86400
+      - rows_per_group_between:
+          arguments:
+            group_by_columns: [delivery_date]
+            min_rows: 5
+            max_rows: 5
+            row_condition: "not is_total"
+      - rows_per_group_between:
+          arguments:
+            group_by_columns: [delivery_date]
+            min_rows: 1
+            max_rows: 1
+            row_condition: "is_total"
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: "{{ ref('stg_grid_zonal') }}"
+    columns:
+      - name: delivery_date
+        description: Delivery date (already DATE in the source).
+        data_tests: [not_null]
+      - name: grid_region
+        description: >
+          Source `region` renamed: one of `ER`, `NER`, `NR`, `SR`, `WR`, plus the aggregate
+          `TOTAL`.
+        data_tests: [not_null]
+      - name: is_total
+        description: >
+          TRUE for the aggregate `TOTAL` row. Exactly one per delivery date (91 of 546 rows).
+        data_tests: [not_null]
+      - name: demand_met_mw
+        description: Demand met in MW (passthrough).
+        data_tests: [not_null]
+      - name: peak_shortage_mw
+        description: Peak shortage in MW (passthrough). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: max_demand_met_mw
+        description: Maximum demand met in MW (passthrough).
+      - name: energy_met_mwh
+        description: Energy met in MWh (`energy_met_mu` MU x 1000). Non-negative.
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: hydro_gen_mwh
+        description: Hydro generation in MWh (`hydro_gen_mu` MU x 1000). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: wind_gen_mwh
+        description: >
+          Wind generation in MWh (`wind_gen_mu` MU x 1000). NLDC prints `-` for ER and NER on
+          every date (182 of 546 rows) and the source's own `TOTAL` equals `NR + SR + WR` to MU
+          rounding, so those two regions are coalesced to 0 rather than left NULL. Non-negative.
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: solar_gen_mwh
+        description: Solar generation in MWh (`solar_gen_mu` MU x 1000). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: energy_shortage_mwh
+        description: Energy shortage in MWh (`energy_shortage_mu` MU x 1000). Non-negative.
+        data_tests:
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: source_file
+        description: Bronze file the row was parsed from.

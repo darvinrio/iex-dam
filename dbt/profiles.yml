@@ -1,0 +1,9 @@
+transform:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      # Resolved against the cwd dbt runs in (`uv run --directory dbt`), so it is
+      # only needed at connect time and may stay relative.
+      path: ../data/silver_gold/iex.duckdb
+      threads: 4

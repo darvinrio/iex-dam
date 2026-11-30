@@ -1,0 +1,8 @@
+target/
+dbt_packages/
+logs/
+*.duckdb
+.user.yml
+
+# Reviewed seed data is source, not data: the root .gitignore ignores *.csv globally.
+!seeds/*.csv

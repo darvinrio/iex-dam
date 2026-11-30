@@ -158,3 +158,37 @@ iex-state-parse-refresh start="2026-08-01" end="2026-10-31":
 iex-state-parse-gaps start="2026-08-01" end="2026-10-31":
     # report state-months that would be parsed, writes nothing
     uv run --directory src python -m parse.iex_state {{start}} {{end}} --dry-run
+
+# dbt staging layer over the silver parquet.
+#
+# `data/` is gitignored, so the warehouse directory is recreated each run.
+# SILVER_ROOT is absolute (from justfile_directory(), not the invoking cwd) because
+# DuckDB freezes the glob text into the view: a relative path would break every
+# query outside dbt/. --profiles-dir . pins the profile to dbt/profiles.yml and
+# never the stale ~/.dbt/profiles.yml.
+
+dbt-deps:
+    # create the warehouse dir, sync the dbt venv and fetch packages.
+    # Run once per checkout: staging tests reference dbt_utils, so `dbt parse`
+    # fails until dbt/package-lock.yml has been resolved.
+    mkdir -p data/silver_gold
+    uv sync --directory dbt
+    uv run --directory dbt dbt deps
+
+dbt-build:
+    # build models and run tests
+    mkdir -p data/silver_gold
+    SILVER_ROOT="{{justfile_directory()}}/data/silver" uv run --directory dbt dbt build --profiles-dir .
+
+dbt-run:
+    # build models only, no tests
+    mkdir -p data/silver_gold
+    SILVER_ROOT="{{justfile_directory()}}/data/silver" uv run --directory dbt dbt run --profiles-dir .
+
+dbt-test:
+    # run tests only
+    SILVER_ROOT="{{justfile_directory()}}/data/silver" uv run --directory dbt dbt test --profiles-dir .
+
+dbt-docs:
+    # generate docs/catalog into dbt/target
+    SILVER_ROOT="{{justfile_directory()}}/data/silver" uv run --directory dbt dbt docs generate --profiles-dir .

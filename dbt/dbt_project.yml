@@ -1,0 +1,30 @@
+name: transform
+version: '1.0.0'
+config-version: 2
+profile: transform
+
+model-paths: ["models"]
+
+models:
+  transform:
+    staging:
+      +materialized: view
+
+seeds:
+  transform:
+    state_aliases:
+      # Pin the boolean: the CSV carries TRUE/FALSE and the contract says BOOLEAN, so do not
+      # leave it to agate's type inference.
+      +column_types:
+        is_state: boolean
+
+vars:
+  # Absolute path to data/silver, supplied by the just recipes. Deliberately has
+  # no default: a bare `dbt build` fails at parse time instead of baking a
+  # relative glob into the persisted views.
+  #
+  # NOTE: source() `external_location` cannot use this var — dbt-duckdb formats
+  # the location with str.format(name=...) for its `{name}` templating, which
+  # mangles the surviving `{{ env_var(...) }}` and DuckDB sees literal braces.
+  # models/sources.yml therefore calls env_var('SILVER_ROOT') directly.
+  silver_root: "{{ env_var('SILVER_ROOT') }}"
