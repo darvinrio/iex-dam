@@ -53,8 +53,9 @@ def parse_day(day: date, *, refresh: bool = False) -> FileResult:
         # No ``2:`` payload row: unreadable payload, a per-day failure.
         raise ParseError(f"{day.isoformat()}: {exc}") from exc
     existing = silver_path(day)
+    prior_sha = stored_sha(existing) if existing.is_file() else None
 
-    if not refresh and existing.is_file() and stored_sha(existing) == sha:
+    if not refresh and prior_sha == sha:
         logger.debug(f"{day.isoformat()}: up to date ({sha[:8]})")
         return FileResult(
             delivery_date=day,
@@ -84,9 +85,15 @@ def parse_day(day: date, *, refresh: bool = False) -> FileResult:
         source_sha=sha,
         source_path=relative_path(bronze),
     )
-    logger.info(
-        f"{day.isoformat()}: written {frame.height} rows -> {relative_path(path)}"
-    )
+    if prior_sha is not None and prior_sha != sha:
+        logger.warning(
+            f"{day.isoformat()}: superseded bronze revision, rewrote "
+            f"{frame.height} rows -> {relative_path(path)}"
+        )
+    else:
+        logger.debug(
+            f"{day.isoformat()}: written {frame.height} rows -> {relative_path(path)}"
+        )
     return FileResult(
         delivery_date=day,
         status="written",
