@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime
+from pathlib import Path
 
 import polars as pl
 from loguru import logger
@@ -44,6 +45,31 @@ def _form_value(month: str, state: str) -> str:
     if form_value is None:
         raise ParseError(f"{month} {state}: unknown state slug")
     return form_value
+
+
+def _payload(month: str, state: str) -> tuple[str, Path, bytes, str]:
+    """Resolve the live bronze page for a state-month and hash its payload.
+
+    Shared by the real parse and the dry-run classifier, so "which bytes, and
+    are they readable" is decided in one place. Raises ``ParseError`` for an
+    unknown slug, an unreadable file, or a page with no usable table region.
+    """
+    label = f"{month} {state}"
+    form_value = _form_value(month, state)
+    bronze = bronze_path(month, form_value)
+
+    try:
+        data = bronze.read_bytes()
+    except OSError as exc:
+        raise ParseError(f"{label}: cannot read bronze ({exc})") from exc
+
+    try:
+        sha = content_hash(data)
+    except IngestError as exc:
+        # No ``table#example`` payload region: unreadable page, a per-file failure.
+        raise ParseError(f"{label}: {exc}") from exc
+
+    return form_value, bronze, data, sha
 
 
 def _frame(
@@ -78,19 +104,7 @@ def parse_state_month(
     whether to continue.
     """
     label = f"{month} {state}"
-    form_value = _form_value(month, state)
-    bronze = bronze_path(month, form_value)
-
-    try:
-        data = bronze.read_bytes()
-    except OSError as exc:
-        raise ParseError(f"{label}: cannot read bronze ({exc})") from exc
-
-    try:
-        sha = content_hash(data)
-    except IngestError as exc:
-        # No ``table#example`` payload region: unreadable page, a per-file failure.
-        raise ParseError(f"{label}: {exc}") from exc
+    form_value, bronze, data, sha = _payload(month, state)
 
     existing = silver_path(month, state)
     prior_sha = stored_sha(existing) if existing.is_file() else None
@@ -145,6 +159,22 @@ def parse_state_month(
         rows=frame.height,
         sha256=sha,
     )
+
+
+def classify_state_month(month: str, state: str, *, refresh: bool = False) -> str:
+    """What :func:`parse_state_month` would do, without writing anything.
+
+    Returns ``"up to date"``, ``"empty"``, or ``"parse"``. Extracting rows to
+    tell ``empty`` from ``parse`` is cheap and keeps the dry run honest. Raises
+    :class:`ParseError` for an unknown slug or an unreadable/deviant payload.
+    """
+    _, _, data, sha = _payload(month, state)
+    existing = silver_path(month, state)
+    if not refresh and existing.is_file() and stored_sha(existing) == sha:
+        return "up to date"
+
+    rows = extract_rows(data, f"{month} {state}")
+    return "empty" if not rows else "parse"
 
 
 def _main(argv: list[str] | None = None) -> int:
