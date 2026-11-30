@@ -177,7 +177,7 @@ SILVER_ROOT="$PWD/data/silver" uv run --directory dbt dbt build --profiles-dir .
 | 3b | IEX / IEX state parse: same columns, page-level revision | `04ac273` | Committed |
 | 4 | dbt staging: pass-through + revision-aware uniqueness | `97e85fa` | Committed |
 | 5 | dbt silver: grain, `is_latest_revision`, existing tests migrated | `1c27a3f` | Committed |
-| 6 | New invariants, docs, clean rebuild | `a8e439c` | Partially committed (macros + invariant tests; docs/clean-rebuild proof outstanding) |
+| 6 | New invariants, docs, clean rebuild | `a8e439c` | Done — proof run 2026-12-01 from empty `data/{bronze,silver,silver_gold}`: 93 grid files reproduced byte-identical, 92 iex / 105 iex state refetched, 0 manifest sha mismatches, `dbt build` PASS=163, counts 3 686 / 558 / 8 832 / 309 120, latest-only 3 647 / 552 |
 
 ### Task 1 — GRID ingest
 
