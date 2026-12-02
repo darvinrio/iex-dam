@@ -36,8 +36,34 @@ Selected features
 * D-2 Energy Shortage
 * D-2 Energy requirement
 
-We use D-1 DAM data, since at 11 AM, we only have D-1 clearing price and cleared volumes. 
-We use D-2 Energy data, since at 11 AM, we only have the previous day's values.
+We use D-1 DAM data, since at 11 AM on day D-1 we only have D-1 clearing price and cleared volumes. 
+We use D-2 Energy data, since at 11 AM on day D-1 we only have the previous day's values.
+
+## Running locally
+
+Requires `uv` and `just`. Once per checkout (`dbt/dbt_packages/` is gitignored):
+
+```sh
+just dbt-deps        # creates data/silver_gold, syncs the dbt venv, fetches dbt_utils
+```
+
+Then seed the whole local lake for the default Aug–Oct window:
+
+```sh
+just seed                        # 2026-08-01 .. 2026-10-31
+just seed 2026-09-01 2026-09-30  # explicit window
+```
+
+`just seed` (`scripts/seed.sh`) runs ingest -> parse -> `dbt build` in dependency order,
+gap-driven, so a re-run is a fast no-op: nothing is refetched, no file is rewritten.
+Each step appends to `logs/seed-<utc>.log` (newest 30 kept) and the run ends with a
+step/status/seconds summary. The run takes `logs/.seed.lock`, so two seeds cannot race.
+`dbt build` is invoked with `--exclude tag:gap`, since the pipeline deliberately leaves
+one GRID hole (2026-10-06) and an unfiltered build can never go green. A daily cron line
+lives in `scripts/seed.sh`.
+
+Individual stages are addressable too: `just iex-ingest`, `just iex-state-parse`,
+`just dbt-build`, and so on.
 
 ## Data Sources:
 
@@ -113,7 +139,7 @@ flowchart TB
 - DBT Silver layer performs first level of transformations, standardizing timestamps and state aliases.
 - DBT Silver layer checks for expected row counts, missing gaps in 15 minute or daily data, missing state aliases
 - All timestamps are in IST. Timezone is stripped to remove confusion.
-- DBT Gold layer combines tables from DBT Silver to prepare Feature set. 
+- DBT Gold layer combines tables from DBT Silver to prepare Feature set. Every feature is cut at the D-1 11:00 IST gate (`published_ist` decides which revision is visible), never by `is_latest_revision`.
 - All Energy units are standardized to `MWh` 
   - 1MU = 1000 MWh 
   - 1 MW in 15 min range = 0.25 MWh
@@ -156,4 +182,32 @@ flowchart TB
 * GRID data contains entities like Jamnagar. I havent handled how these instituitions are supposed to look like in GRID data. They exist in GRID data, but are not utilized downstream
 * New file containing Empty data, supersedes previous file with data
 * Changes to GRID report, will break pipeline and will require manual intervention
-* Historical data for DAM published timing are not available. So arbitrarily 1PM is selected. i.e Its assumed, all historical DAM is available on the previous day at 1PM.
+* Historical data for DAM published timing are not available. So the model assumes DAM is available by D-1 11:00 IST, and uses `published_ist <= delivery_date - 1 day + 11 hours` as the gate.
+
+
+## Feature table
+
+`just seed` materialises one table, `gold_mcp_features`
+(`dbt/models/gold/gold_mcp_features.sql`), in `data/silver_gold/iex.duckdb`.
+Grain is one row per `(delivery_date, time_period)` — 96 blocks x 92 dates = 8 832 rows.
+The label is day D; every feature is cut at the D-1 11:00 IST gate (`decided_at_ist`)
+by `published_ist`, never by `is_latest_revision`.
+
+| Group | Columns | Definition |
+| --- | --- | --- |
+| Spine | `delivery_date` DATE, `time_period` VARCHAR, `interval_start_ist` TIMESTAMP, `period_index` INTEGER | Target day D and its 15-minute block (`HH:MM-HH:MM`, index 1–96, 1 = `00:00-00:15`). Every feature joins on this key, never on nearest timestamp or row order. |
+| Label | `mcv_mwh`, `mcp_rs_mwh`, `is_capped` | Day-D national market clearing volume (MWh) and price (Rs/MWh — the target), plus `mcp_rs_mwh >= 10000`, the IEX cap hit by ~46 % of blocks. `mcv_mwh` is a label companion, published at D-1 13:00, so it is not usable as a feature. |
+| National D-1 | `national_mcv_d1_mwh`, `national_mcp_d1_rs_mwh` | Same block on reference day D-1; the strongest predictor of day-D price. |
+| State D-1 | `{tamil_nadu,kerala,karnataka}_{price_d1_rs_mwh,buy_d1_mwh,sell_d1_mwh}` | 9 columns: IEX state DSM clearing price and cleared buy/sell volume for D-1, same block. |
+| Grid D-2 | `{tamil_nadu,kerala,karnataka}_{energy_met_d2_mwh,energy_required_d2_mwh,energy_shortage_d2_mwh}` | 9 columns from the GRID PSP report for D-2. Daily quantities broadcast verbatim over the day's 96 blocks. `energy_required` is derived (`energy_met + energy_shortage`); GRID publishes no such column. |
+| Audit and flags | `decided_at_ist`, `grid_date_d2`, `grid_published_ist`, `is_grid_available`, `is_complete` | The as-of gate (`delivery_date - 1 day + 11 hours`), the GRID reference day (`delivery_date - 2`), the publish instant of the GRID revision actually used, and two booleans: was that revision knowable at the gate, and is every label + feature column present. |
+
+Naming is mechanical: `_d1` / `_d2` is the reference-day lag, `_rs_mwh` is a price,
+`_mwh` is an energy or volume quantity, and the state or `national_` prefix is the source.
+
+Caveats this table carries: the three state price columns are collinear with each other
+and equal the national MCP in ~92 % of blocks, so they contribute only through `buy` /
+`sell` volumes and GRID. Rows are never dropped — a missing source leaves NULLs and
+`is_complete` FALSE (30 of 92 dates, 2 880 rows: the two burn-in dates plus 28 whose GRID
+D-2 page published after the gate). `is_complete` is intentionally not pinned to a row
+count by a test; training selects on it while serving keeps full parity.
